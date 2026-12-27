@@ -110,7 +110,7 @@ function makePrefs(overrides?: Partial<WorkspacePreferences>): WorkspacePreferen
       folders: {},
       plans: {}
     },
-    voice: { profiles: {}, uses: {}, hiro_profile: null, clip_cache_mb: 200 },
+    voice: { profiles: {}, uses: {}, hiro_profile: null, replies_with: 'same', emoji: 'written', clip_cache_mb: 200 },
     embedding: { profiles: {}, uses: {} },
     rerank: { profiles: {}, uses: {} },
     decision: { profiles: {} },

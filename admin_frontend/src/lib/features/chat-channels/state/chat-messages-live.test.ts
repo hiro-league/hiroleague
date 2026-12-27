@@ -4,6 +4,7 @@ import { AWAITING_CARD_K, BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } f
 import {
   agentVoiceGeneratingId,
   answeredBy,
+  answeredByEmoji,
   answersOneOf,
   awaitingCardPks,
   beingTranscribed,
@@ -156,6 +157,12 @@ describe('agentVoiceGeneratingId', () => {
   it('skips a reply that has its voice', () => {
     expect(agentVoiceGeneratingId([reply('r', 'ask', [textContent, audioContent])], new Set(['ask']))).toBeNull();
   });
+
+  it('shows no voice being made for a reply that goes with none', () => {
+    const row = (speaks: boolean) => [{ ...reply('r', 'ask', [textContent]), metadata: { in_reply_to: 'ask', agent: { speaks } } }];
+    expect(agentVoiceGeneratingId(row(false), new Set(['ask']))).toBeNull();
+    expect(agentVoiceGeneratingId(row(true), new Set(['ask']))).toBe('r');
+  });
 });
 
 describe('optimisticIsSuperseded', () => {
@@ -209,5 +216,24 @@ describe('agentVoiceGeneratingId when the voice never comes', () => {
     expect(agentVoiceGeneratingId([reply('processing')], new Set(['ask']))).toBe('r');
     expect(agentVoiceGeneratingId([reply('completed')], new Set(['ask']))).toBe(null);
     expect(agentVoiceGeneratingId([reply('failed')], new Set(['ask']))).toBe(null);
+  });
+});
+
+describe('answeredByEmoji', () => {
+  const asked = (status: string, emojis?: { person?: string; hiro?: string }) =>
+    message({ id: 'ask', metadata: { agent: { status }, emojis } });
+
+  it('ends the wait once the turn is over with an emoji alone', () => {
+    expect(answeredByEmoji(asked('completed', { hiro: '😂' }), 'ask')).toBe(true);
+  });
+
+  it('waits on while the reply is still being written after the emoji', () => {
+    expect(answeredByEmoji(asked('processing', { hiro: '😂' }), 'ask')).toBe(false);
+  });
+
+  it("is neither the person's own emoji nor another message's", () => {
+    expect(answeredByEmoji(asked('completed', { person: '👍' }), 'ask')).toBe(false);
+    expect(answeredByEmoji(asked('completed', { hiro: '😂' }), 'other')).toBe(false);
+    expect(answeredByEmoji(asked('completed', { hiro: '😂' }), null)).toBe(false);
   });
 });

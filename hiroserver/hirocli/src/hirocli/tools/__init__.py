@@ -35,6 +35,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ConversationChannelListTool": ".conversation",
     "ConversationChannelUpdateTool": ".conversation",
     "MessageHistoryTool": ".conversation",
+    "MessageReactTool": ".conversation",
     "MessageSendTool": ".conversation",
     # logs
     "LogProblemsTool": ".logs",
@@ -348,6 +349,7 @@ def all_tools() -> list[Tool]:
         ConversationChannelListTool,
         ConversationChannelUpdateTool,
         MessageHistoryTool,
+        MessageReactTool,
         MessageSendTool,
     )
     from .device import DeviceAddTool, DeviceAssignTool, DeviceListTool, DeviceRevokeTool
@@ -632,6 +634,7 @@ def all_tools() -> list[Tool]:
         ConversationChannelClearMessagesTool(),
         ConversationChannelGetTool(),
         MessageHistoryTool(),
+        MessageReactTool(),
         MessageSendTool(),
         WorkspaceListTool(),
         WorkspaceCreateTool(),
@@ -738,6 +741,7 @@ if TYPE_CHECKING:  # pragma: no cover
         ConversationChannelListTool,
         ConversationChannelUpdateTool,
         MessageHistoryTool,
+        MessageReactTool,
         MessageSendTool,
     )
     from .device import (  # noqa: F401

@@ -261,3 +261,18 @@ def test_an_unknown_item_or_one_set_on_its_page_is_refused(ctx: Context) -> None
         fill(ctx, "nope", {})
     with pytest.raises(SetupError, match="set on its page"):
         fill(ctx, "phone", {})
+
+
+def test_hiro_setup_offers_a_voice_with_a_key_that_can_speak_off_unless_picked(ctx: Context, provider: list) -> None:
+    voice = next(f for f in by_id(ctx)["ai"].fields if f.key == "voice")
+    assert (voice.label, voice.required) == ("Hiro speaks with", False)
+    assert options_for(voice, {"provider": "openai"}) == []  # nothing to ask
+    offered = options_for(voice, {"provider": "google"})
+    assert offered[0].value == "off" == recommended(voice, {"provider": "google"}) and len(offered) > 1
+    fill(ctx, "ai", {"provider": "google", "api_key": GOOD_KEY, "voice": "off"})
+    assert load_preferences(ctx.path).voice.hiro_profile is None
+    _, saved = fill(ctx, "ai", {"provider": "google", "api_key": GOOD_KEY, "voice": offered[1].value})
+    prefs = load_preferences(ctx.path)
+    assert saved.saved and "speaks with" in saved.said
+    assert prefs.voice.hiro_profile and prefs.voice.replies_with == "random" and by_id(ctx)["voice"].done
+    assert "voice" not in [f.key for f in by_id(ctx)["ai"].fields]  # changed on its own page from here

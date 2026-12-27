@@ -10,11 +10,13 @@ const WORD_MS = 330;
 /** No subtitle flashes by: even one word stays up this long. */
 const MIN_MS = 1_500;
 
-/** The reply's words without markdown's marks (bold, headings, code, a link's address) or emoji, which aren't said. */
+/** The reply's words without markdown's marks (bold, headings, code), links' addresses or emoji, which aren't said. A
+ *  fix: a bare address was a subtitle of its own, though the voice never says it, and pushed the ones after it late. */
 function plain(text: string): string {
   return text
     .replace(/[\p{Extended_Pictographic}\u200d\ufe0f]/gu, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/<?(?:https?:\/\/|www\.)[^\s<>]+>?/gi, '')
     .replace(/[*_`#>~]+/g, '')
     .replace(/^\s*[-+]\s+/gm, '');
 }

@@ -2,25 +2,22 @@ import { errorMessage } from '$kit/api/client';
 import { getCharacterResolved, type CharacterResolvedPayload } from '$lib/api/characters';
 import type { ChatChannelRow } from '$lib/api/chat-channels';
 import {
-  characterResolvedAllowsVoiceRequest,
-  characterResolvedVoiceReplyControlHint
+  characterResolvedCanSpeak,
+  characterResolvedNoVoice
 } from '$lib/features/characters/shared/character-resolved-voice';
-import type { ChatChannelsUiPrefs } from '$lib/features/chat-channels/state/chat-channels-ui-prefs.svelte';
 
 type ChatCharacterResolvedOptions = {
   /** The currently selected channel (owned by the parent controller) — its character drives TTS. */
   getSelectedChannel: () => ChatChannelRow | null;
-  /** UI prefs — voice-reply gate + transient reset when the character can't do voice. */
-  uiPrefs: ChatChannelsUiPrefs;
 };
 
 /**
  * Resolved TTS configuration for the selected channel's character (mirrors the
  * Characters page voice block). Owns its own fetch sequencing so stale responses
- * never clobber a newer channel selection, and gates the "Get voice reply" toggle.
+ * never clobber a newer channel selection; says whether Hiro has a voice here.
  */
 export function createChatCharacterResolved(opts: ChatCharacterResolvedOptions) {
-  const { getSelectedChannel, uiPrefs } = opts;
+  const { getSelectedChannel } = opts;
 
   let payload = $state<CharacterResolvedPayload | null>(null);
   let loading = $state(false);
@@ -49,34 +46,25 @@ export function createChatCharacterResolved(opts: ChatCharacterResolvedOptions) 
       if (seq !== fetchSeq) return;
       payload = res;
       error = null;
-      if (!characterResolvedAllowsVoiceRequest(res)) {
-        uiPrefs.clearVoiceReplyTransient();
-      }
     } catch (e) {
       if (seq !== fetchSeq) return;
       payload = null;
       error = errorMessage(e);
-      uiPrefs.clearVoiceReplyTransient();
     } finally {
       if (seq === fetchSeq) loading = false;
     }
   }
 
-  /** Whether to actually request a voice reply on send: character allows it AND the user opted in. */
-  function effectiveRequestVoiceReply(): boolean {
-    return characterResolvedAllowsVoiceRequest(payload) && uiPrefs.requestVoiceReply;
-  }
-
   return {
     clear,
     refresh,
-    effectiveRequestVoiceReply,
-
-    get voiceReplyCheckboxDisabled(): boolean {
-      return loading || !characterResolvedAllowsVoiceRequest(payload);
+    /** Hiro has a voice here: a reply can come with one. */
+    get canSpeak(): boolean {
+      return characterResolvedCanSpeak(payload);
     },
-    get voiceReplyCheckboxHint(): string {
-      return characterResolvedVoiceReplyControlHint(payload, error, loading);
+    /** Why no reply can come with a voice; '' when one can, or while it is being read. */
+    get noVoice(): string {
+      return loading ? '' : characterResolvedNoVoice(payload, error);
     }
   };
 }

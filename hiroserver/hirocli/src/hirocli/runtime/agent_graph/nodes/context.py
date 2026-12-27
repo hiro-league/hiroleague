@@ -52,7 +52,7 @@ from ..context_assembly import (
 from hiro_memory.ledger import graph_logged, observe
 from ..node_group import NodeGroup
 from ..state import GraphState
-from ....domain.expression import ReplyForm
+from ....domain.expression import FEELING_FIELDS, ReplyForm
 from ....domain.person_memory import Group, Item
 from ...chat_writer import PERSON_NAME_METADATA_KEY
 from ....services.ai_ask.structured import fields_form
@@ -177,6 +177,11 @@ def shown_of(person: TurnPerson, skills: TurnSkills, *, name: str, today: date) 
     }
 
 
+def _name_of(state: GraphState) -> str:
+    """What Hiro calls the turn's person; "" for nobody named."""
+    return str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
+
+
 class ContextNodes(NodeGroup):
     """Stateless context-prep nodes — constructed from ``AgentServices`` only."""
 
@@ -213,7 +218,7 @@ class ContextNodes(NodeGroup):
                                           str(state.get("inbound_id") or ""), self.prefs.history_window(),
                                           frozenset(state.get("live_tools") or []),
                                           character_id=str(state.get("character_id") or ""),
-                                          quiet=self.prefs.quiet_gap(),
+                                          quiet=self.prefs.quiet_gap(), name=_name_of(state),
                                           # With the skills on, those in use show their texts where they were read
                                           skills_on=registry.on(self.prefs.current), turn=loaded.current())
         log.info("history from the chat - messages=%d", len(history), chat_channel_id=channel_id)
@@ -231,7 +236,10 @@ class ContextNodes(NodeGroup):
         if not text:
             # No usable input — leave messages untouched; call_model will short-circuit.
             return {}
-        return {"messages": [HumanMessage(content=text)]}
+        # The earlier message this one replies to is said above its words, as the history says it of an older one;
+        # ``user_text`` stays the person's own words, which the searches and memory read
+        said = chat_history.reply_note(state.get("routing_metadata"), by_hiro=False)
+        return {"messages": [HumanMessage(content="\n".join([*said, text]))]}
 
     @graph_logged(captures={"decision"}, on_error="raise")
     async def compose_context_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
@@ -246,7 +254,7 @@ class ContextNodes(NodeGroup):
         if turn is not None:
             turn.looks_up = looks_up
         earlier = turn.earlier if turn is not None and looks_up else []
-        name = str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
+        name = _name_of(state)
         if self._wake:
             return self._wake_message(state, person, skills, name=name, today=now.date())
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
@@ -265,8 +273,8 @@ class ContextNodes(NodeGroup):
                                             left_out_line(len(earlier), chat_history.began(earlier))),
                                    skills.loaded_names, manners=self.prefs.manners()),
                 tools_block(list(state.get("tool_lines") or [])),
-                # The character's feelings on: the answer's form, its reply with the feeling beside it (Row 1 - Body)
-                output_format_block(fields_form(ReplyForm) if state.get("feelings") else "", name),
+                # The answer's form; the feeling is one of its fields while the mind names it (Row 1 - Body)
+                output_format_block(fields_form(ReplyForm, () if state.get("feelings") else FEELING_FIELDS), name),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render(), note=str(state.get("memory_note") or ""),
                              ended=ended),

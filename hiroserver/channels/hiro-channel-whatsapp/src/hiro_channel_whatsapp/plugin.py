@@ -29,17 +29,25 @@ from hiro_channel_sdk.capabilities import (
     ChannelCapabilities,
 )
 from hiro_channel_sdk.constants import (
+    AUDIO_WORDS_BESIDE,
+    CONTENT_TYPE_AUDIO,
     CONTENT_TYPE_LINK_CARD,
+    EVENT_CHANNEL_SENT_AS,
     EVENT_DATA_ANSWERING,
+    EVENT_DATA_EMOJI,
     EVENT_DATA_KEPT,
+    EVENT_TYPE_MESSAGE_EMOJI,
     EVENT_TYPE_MESSAGE_RECEIVED,
     EVENT_TYPE_MESSAGE_VOICED,
     MESSAGE_TYPE_EVENT,
     MESSAGE_TYPE_MESSAGE,
+    METADATA_REPLY_TO,
     WHATSAPP_CALL_CHECK,
+    WHATSAPP_CALL_REACT,
     WHATSAPP_CALL_SEND,
     WHATSAPP_ERROR_FAILED,
     WHATSAPP_ERROR_NOT_CONNECTED,
+    WHATSAPP_MESSAGE_ID_PREFIX,
 )
 from hiro_channel_sdk.models import (
     ChannelInfo,
@@ -55,7 +63,7 @@ from . import __version__
 from .audio import TranscodeError, ensure_ffmpeg_on_path, transcode_to_ogg_opus
 from .config import WhatsAppChannelConfig
 from .held import Held, HeldMessages
-from .wa_client import LinkCard, WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
+from .wa_client import LinkCard, Quote, WhatsAppBridge, WhatsAppNotConnected, set_library_log_level
 
 # Onboarding lifecycle states (design §6.3) surfaced to the admin UI, ordered
 # most-preliminary → ready.
@@ -75,8 +83,6 @@ _HAND_AGAIN_AFTER_S = 5.0
 
 # The inbound message's WhatsApp id, carried in its routing metadata (the core's tick copies it back)
 WA_MSG_ID_METADATA_KEY = "wa_msg_id"
-# A WhatsApp message's id in the core: WhatsApp's own, marked as WhatsApp's
-WA_MESSAGE_ID_PREFIX = "wa-"
 
 # Home-dir fallback used only when the plugin wasn't told its workspace (no
 # --log-dir). Normally the session lives in the workspace (see _default_session).
@@ -94,6 +100,8 @@ class WhatsAppChannel(ChannelPlugin):
         self._ffmpeg_task: asyncio.Task[bool] | None = None
         self._session_db: str = ""
         self._held: HeldMessages | None = None  # handed to the core, not kept by it yet
+        # Replies whose voice note went and whose lines beside it didn't, by the reply's id: those lines, still to send
+        self._beside_left: dict[str, str] = {}
         # Config-driven policy (P3). Defaults: accept everyone, send read receipts.
         self._allowed_senders: set[str] = set()
         self._send_read_receipts: bool = True
@@ -235,6 +243,8 @@ class WhatsAppChannel(ChannelPlugin):
             return await self._call_send(params)
         if name == WHATSAPP_CALL_CHECK:
             return await self._call_check(params)
+        if name == WHATSAPP_CALL_REACT:
+            return await self._call_react(params)
         raise ChannelCallNotSupported(name)
 
     async def _call_send(self, params: dict[str, Any]) -> dict[str, Any]:
@@ -248,7 +258,7 @@ class WhatsAppChannel(ChannelPlugin):
         waveform = _b64_param(params, "waveform_b64") or b""
         card = _link_card(params.get("card"))
         try:
-            await bridge.send_for_extension(
+            sent = await bridge.send_for_extension(
                 to,
                 text=str(params.get("text") or ""),
                 image=image,
@@ -264,7 +274,35 @@ class WhatsAppChannel(ChannelPlugin):
         except Exception as exc:  # WhatsApp refused or the send failed: say so
             log.error(f"❌ WhatsApp send for an extension failed — {to}", error=str(exc), exc_info=True)
             raise ChannelCallRefused(WHATSAPP_ERROR_FAILED, f"WhatsApp didn't send it: {exc}") from exc
+        await self._say_sent_as(str(params.get("message_id") or ""), [sent])
         return {"sent": True}
+
+    async def _call_react(self, params: dict[str, Any]) -> dict[str, Any]:
+        """Hiro's emoji on a message the person sent on WhatsApp."""
+        bridge = self._require_bridge()
+        to, message_id = str(params.get("to") or "").strip(), str(params.get("message_id") or "")
+        emoji = str(params.get("emoji") or "")
+        if not to or not emoji or not message_id.startswith(WHATSAPP_MESSAGE_ID_PREFIX):
+            raise ChannelCallRefused("invalid_params", "A reaction needs a chat, a WhatsApp message and an emoji")
+        try:
+            await bridge.react(to, message_id.removeprefix(WHATSAPP_MESSAGE_ID_PREFIX), emoji)
+        except WhatsAppNotConnected as exc:
+            raise ChannelCallRefused(WHATSAPP_ERROR_NOT_CONNECTED, str(exc)) from exc
+        except Exception as exc:  # WhatsApp refused it: the core says so, and the words go without it
+            raise ChannelCallRefused(WHATSAPP_ERROR_FAILED, f"WhatsApp didn't take the emoji: {exc}") from exc
+        return {"sent": True}
+
+    async def _say_sent_as(self, message_id: str, sent: list[str]) -> None:
+        """Tell the core the ids WhatsApp gave a message of Hiro's (its words, its voice note): a person's reply to it
+        or emoji on it names one of them. Never raises: the message has gone, and an error here would send it again."""
+        ids = [f"{WHATSAPP_MESSAGE_ID_PREFIX}{one}" for one in sent if one]
+        if not message_id or not ids:
+            return
+        try:
+            await self.emit_event(EVENT_CHANNEL_SENT_AS, {"message_id": message_id, "ids": ids})
+        except Exception as exc:
+            log.warning("⚠️ The core wasn't told a message's WhatsApp id — a reply to it or an emoji on it won't find it",
+                        msg_id=message_id, error=str(exc))
 
     async def _call_check(self, params: dict[str, Any]) -> dict[str, Any]:
         bridge = self._require_bridge()
@@ -317,27 +355,62 @@ class WhatsAppChannel(ChannelPlugin):
         text = _first_text_body(message.content)
         if not jid or not text:
             raise ChannelRefused("no WhatsApp chat to reply to" if not jid else "no text to send")
+        voice = _voice_in(message.content) if self._audio_out else None
+        quote = _quote_in(message)
+        reply_id = message.routing.id
+        if reply_id in self._beside_left:
+            # A fix: the core hands all the words over again, and its voice note has been heard: only the rest goes
+            text, voice, quote = self._beside_left[reply_id], None, None
+        sent: list[str] = []
         try:
-            await self._bridge.deliver_text(jid, text, _card_in(message.content))
+            spoken = await self._deliver_voice(voice, jid, quote) if voice is not None else None
+            if spoken is not None and voice is not None:
+                await self._say_sent_as(reply_id, [spoken])
+                text = str(voice.metadata.get(AUDIO_WORDS_BESIDE) or "")
+                if text:
+                    self._beside_left[reply_id] = text
+                quote = None  # the voice note shows it
+            if text:
+                sent.append(await self._bridge.deliver_text(jid, text, _card_in(message.content), quote))
         except WhatsAppNotConnected as exc:
             raise ChannelNotSent(str(exc)) from exc
         except Exception as exc:  # WhatsApp refused it, after the send's own retry: for good, or for now
             if _refused_for_good(exc):
+                self._beside_left.pop(reply_id, None)
                 raise ChannelRefused(f"WhatsApp refused the chat: {exc}") from exc
             log.warning(f"⚠️ WhatsApp didn't send the reply — {jid}; the core sends it again when WhatsApp is back",
                         error=str(exc))
             raise ChannelNotSent(f"WhatsApp didn't send it: {exc}") from exc
-        log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
+        self._beside_left.pop(reply_id, None)
+        if text:
+            log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
         self._read_answered(message)
+        await self._say_sent_as(reply_id, sent)
+
+    async def _deliver_voice(self, voice: ContentItem, jid: str, quote: Quote | None) -> str | None:
+        """The voice note that stands for a reply's words, as WhatsApp's id of it ("" when it isn't known); None when it
+        can't be made or sent, and the words go instead. Raises ``WhatsAppNotConnected`` while offline: the core sends
+        the reply's words once WhatsApp is back."""
+        try:
+            ogg = await transcode_to_ogg_opus(base64.b64decode(voice.body, validate=True))
+            sent = await self._bridge.deliver_audio(jid, ogg, quote)
+        except WhatsAppNotConnected:
+            raise
+        except Exception as exc:  # it couldn't be made, or WhatsApp refused it: the reply's words go; logged
+            log.warning(f"⚠️ WhatsApp voice note not sent — {jid}; the reply goes as text", error=str(exc))
+            return None
+        log.info(f"⬆️ WhatsApp sent — {jid} · voice", size=len(ogg))
+        return sent
 
     async def _send_text_message(self, message: UnifiedMessage, jid: str) -> None:
         text = _first_text_body(message.content)
         if not text:
             log.warning("⚠️ WhatsApp send skipped — no text body", jid=jid)
             return
-        await self._bridge.send_text(jid, text)
+        sent = await self._bridge.send_text(jid, text)
         log.info(f"⬆️ WhatsApp sent — {jid} · text", preview=text[:80])
         self._read_answered(message)
+        await self._say_sent_as(message.routing.id, [sent])
 
     async def _send_event(self, message: UnifiedMessage, jid: str) -> None:
         # message.received (the core's tick) marks the message read when Hiro answers it; message.voiced is a voice
@@ -408,8 +481,9 @@ class WhatsAppChannel(ChannelPlugin):
             )
             await self._send_voice_fallback(mp3, event, jid)
             return
-        await self._bridge.send_audio(jid, ogg, ptt=True)
+        sent = await self._bridge.send_audio(jid, ogg, ptt=True)
         log.info(f"⬆️ WhatsApp sent — {jid} · voice", size=len(ogg))
+        await self._say_sent_as(str(event.ref_id or ""), [sent])
 
     async def _send_voice_fallback(self, mp3: bytes, event: EventPayload, jid: str) -> None:
         mime = str(event.data.get("mime_type") or "audio/mpeg")
@@ -472,7 +546,7 @@ class WhatsAppChannel(ChannelPlugin):
             )
             await self._release(msg_id)  # one held before its sender was taken off the list goes too
             return
-        kind = "voice" if inbound.get("has_audio") else "text"
+        kind = "emoji" if inbound.get("reaction") else "voice" if inbound.get("has_audio") else "text"
         preview = inbound.get("text", "")[:80]
         log.info(
             f"⬇️ WhatsApp received — {inbound.get('pushname') or inbound.get('sender_user')} · {kind}",
@@ -493,6 +567,9 @@ class WhatsAppChannel(ChannelPlugin):
         if um is None:
             await self._release(msg_id)
             return
+        if um.message_type == MESSAGE_TYPE_EVENT:
+            await self.emit(um)  # an emoji: kept by the core, and no turn follows it, so it starts no story
+            return
         # The message's story starts here (the logging plan): its id is the message's own, and the frame carries this
         # step on to the core, as the devices plugin's does
         with message_story.hop("whatsapp.receive", um.routing.metadata, um.routing.id, area="WHATSAPP", kind=kind):
@@ -503,8 +580,11 @@ class WhatsAppChannel(ChannelPlugin):
             await self._held.release(msg_id)
 
     def _read_inbound(self, inbound: dict[str, Any], kind: str) -> UnifiedMessage | None:
-        """WhatsApp's message as the core's frame; None when it has no text or audio (ignored, said)."""
+        """WhatsApp's message as the core's frame: a message, or the event of an emoji put on one. None when it has no
+        text, audio or emoji (ignored, said)."""
         text = inbound.get("text") or ""
+        reaction = inbound.get("reaction") or {}
+        content: ContentItem | None = None
         # Build the content item: a voice note (P6) → audio, otherwise text. The
         # server's STT node transcribes audio; anything else with no text is dropped.
         if inbound.get("audio_b64"):
@@ -519,7 +599,7 @@ class WhatsAppChannel(ChannelPlugin):
             )
         elif text:
             content = ContentItem(content_type="text", body=text)
-        else:
+        elif not reaction:
             log.info("WhatsApp message ignored — no text or audio", kind=kind)
             return None
         metadata: dict[str, Any] = {
@@ -530,18 +610,12 @@ class WhatsAppChannel(ChannelPlugin):
             # WhatsApp's own id: the core's tick names the message by it, so it is marked read once Hiro answers it
             WA_MSG_ID_METADATA_KEY: inbound.get("msg_id", ""),
         }
-        # Reply in kind (P7): a voice note in → ask the graph for a spoken reply.
-        # request_voice_reply drives the graph's TTS gate (agent_manager reads it
-        # from inbound metadata); the resulting message.voiced event is what send()
-        # relays as a native WhatsApp voice note. Gated by audio_out; a text
-        # message gets a text reply as before. Set only for audio so we don't voice
-        # every text turn.
-        if self._audio_out and inbound.get("audio_b64"):
-            metadata["request_voice_reply"] = True
         # The sender's number (digits): the core finds the person by it (people.whatsapp), whose conversation and
         # memory the turn uses (Permissions phase 3). The sender id is WhatsApp's own, often a LID, not the number.
         if sender_number := _normalize_number(inbound.get("sender_pn", "")):
             metadata["sender_number"] = sender_number
+        if content is not None and (quoted := inbound.get("quoted")):
+            metadata[METADATA_REPLY_TO] = _reply_to(quoted, inbound)
         routing = MessageRouting(
             channel="whatsapp",
             direction="inbound",
@@ -557,14 +631,26 @@ class WhatsAppChannel(ChannelPlugin):
             # When the person sent it, not when it reached us: WhatsApp holds messages while the core is off and hands
             # them over at its start, and the core answers only recent ones (Michel, Dec 3, 2026)
             routing.timestamp = datetime.fromtimestamp(sent_at, timezone.utc)
+        if content is None:
+            return UnifiedMessage(message_type=MESSAGE_TYPE_EVENT, routing=routing, event=EventPayload(
+                type=EVENT_TYPE_MESSAGE_EMOJI, ref_id=f"{WHATSAPP_MESSAGE_ID_PREFIX}{reaction.get('id', '')}",
+                data={EVENT_DATA_EMOJI: reaction.get("emoji", "")}))
         return UnifiedMessage(routing=routing, content=[content])
 
+
+def _reply_to(quoted: dict[str, str], inbound: dict[str, Any]) -> dict[str, str]:
+    """The message a person's message quotes, as the core names it. In a one-to-one chat its writer is the person or
+    Hiro; the person's address there can be their number or WhatsApp's own id for them."""
+    writer = _normalize_number(str(quoted.get("writer") or "").partition("@")[0].partition(":")[0])
+    persons = {_normalize_number(str(inbound.get(key) or "").partition(":")[0]) for key in ("sender_pn", "sender_user")}
+    return {"id": f"{WHATSAPP_MESSAGE_ID_PREFIX}{quoted['id']}", "by": "person" if writer in persons - {""} else "hiro",
+            "words": str(quoted.get("words") or "")}
 
 
 def _held_id(inbound: dict[str, Any]) -> str:
     """The id a message goes to the core under, and the core's tick names: WhatsApp's own, prefixed."""
     wa_msg_id = str(inbound.get("msg_id") or "")
-    return f"{WA_MESSAGE_ID_PREFIX}{wa_msg_id}" if wa_msg_id else ""
+    return f"{WHATSAPP_MESSAGE_ID_PREFIX}{wa_msg_id}" if wa_msg_id else ""
 
 
 def _b64_param(params: dict[str, Any], key: str) -> bytes | None:
@@ -615,6 +701,24 @@ def _link_card(raw: Any) -> LinkCard | None:
 def _card_in(content: list[ContentItem]) -> LinkCard | None:
     """The card a reply carries beside its words; None for none."""
     return next((_link_card(item.metadata) for item in content if item.content_type == CONTENT_TYPE_LINK_CARD), None)
+
+
+def _quote_in(message: UnifiedMessage) -> Quote | None:
+    """The earlier message a reply of Hiro's quotes; None for none, and for one WhatsApp never had (written on the chat
+    page): the reply goes without it."""
+    quoted = message.routing.metadata.get(METADATA_REPLY_TO)
+    if not isinstance(quoted, dict):
+        return None
+    by_hiro = quoted.get("by") == "hiro"
+    message_id = str(quoted.get("sent_as" if by_hiro else "id") or "")
+    if not message_id.startswith(WHATSAPP_MESSAGE_ID_PREFIX):
+        return None
+    return Quote(message_id.removeprefix(WHATSAPP_MESSAGE_ID_PREFIX), str(quoted.get("words") or ""), by_hiro=by_hiro)
+
+
+def _voice_in(content: list[ContentItem]) -> ContentItem | None:
+    """The voice that stands for a reply's words; None for none."""
+    return next((item for item in content if item.content_type == CONTENT_TYPE_AUDIO), None)
 
 
 def _first_text_body(content: list[ContentItem]) -> str:

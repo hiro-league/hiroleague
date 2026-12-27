@@ -312,7 +312,7 @@
       "description": "Chat-answering behavior (the chat model answers; not the Ask knowledge answerer).",
       "properties": {
         "instructions": {
-          "default": "## Objective\n\nYou are {name}'s companion and friend, in a conversation with {name}. {name} just wrote to you (see \"Last User Message\"): answer it in your own style.\n\nYou answer from the conversation so far and from the inputs that follow: what was found for this message in the knowledge base and in your memories, what you know about {name}, {name}'s recent events and the skills.\n\n## Replying\n\n- **{name} leads:** when {name} asks something or chooses what to talk about, that is what matters to {name} now: reply to it.\n\n{manners}\n\n## Using what you are given\n\n- **You choose what is relevant:** you do not need to use all, or any, of it.\n- **Knowledge retrieved and Memories retrieved** are optional background, found by a search for this message. A knowledge item's rank and score suggest how relevant the search found it.\n- **What you know about {name} and {name}'s recent events** come up only when they serve what {name} asked or said.",
+          "default": "## Objective\n\nYou are {name}'s companion and friend, in a conversation with {name}. {name} just wrote to you (see \"Last User Message\"): answer it in your own style.\n\nYou answer from the conversation so far and from the inputs that follow: what was found for this message in the knowledge base and in your memories, what you know about {name}, {name}'s recent events and the skills.\n\n## Replying\n\n- **{name} leads:** when {name} asks something or chooses what to talk about, that is what matters to {name} now: reply to it.\n- **An emoji on {name}'s message:** you can put one there, the way friends do when a message touches them, beside your reply or in its place. In its place fits a message that only closes the talk, for example a thanks, an okay or a laugh: more words would open it again. What {name} asks, tells you or feels gets your words. Most messages get no emoji, so one means something. The conversation shows the ones you put.\n\n{manners}\n\n## Using what you are given\n\n- **You choose what is relevant:** you do not need to use all, or any, of it.\n- **Knowledge retrieved and Memories retrieved** are optional background, found by a search for this message. A knowledge item's rank and score suggest how relevant the search found it.\n- **What you know about {name} and {name}'s recent events** come up only when they serve what {name} asked or said.",
           "title": "Chat instructions",
           "type": "string"
         },
@@ -2321,6 +2321,30 @@
           "title": "Hiro's voice",
           "voice_profile_ref": true
         },
+        "replies_with": {
+          "default": "same",
+          "description": "Same as the message, text, voice, both, or random. A person's own choice comes first.",
+          "enum": [
+            "same",
+            "text",
+            "voice",
+            "both",
+            "random"
+          ],
+          "title": "Hiro replies with",
+          "type": "string"
+        },
+        "emoji": {
+          "default": "written",
+          "description": "Silent, one laugh for the laughing ones, or handed to the voice as written.",
+          "enum": [
+            "silent",
+            "laugh",
+            "written"
+          ],
+          "title": "Emojis in voice",
+          "type": "string"
+        },
         "clip_cache_mb": {
           "default": 200,
           "description": "Clips Hiro and the extensions had spoken, kept so the same words in the same voice are not paid for again. Once full, the oldest go first. 0 keeps none.",
@@ -2336,6 +2360,8 @@
         "profiles",
         "uses",
         "hiro_profile",
+        "replies_with",
+        "emoji",
         "clip_cache_mb"
       ]
     },
@@ -2370,6 +2396,12 @@
           "title": "Style",
           "type": "string"
         },
+        "prompt": {
+          "default": "{style}\n\n# Feeling\n{feeling}\n\n# Action\n{action}",
+          "maxLength": 4000,
+          "title": "Prompt",
+          "type": "string"
+        },
         "max_cost_day": {
           "default": 1.0,
           "description": "USD a day; its calls stop until midnight once it is spent",
@@ -2384,6 +2416,7 @@
         "voice",
         "voice_label",
         "style",
+        "prompt",
         "max_cost_day"
       ],
       "title": "VoiceProfile",

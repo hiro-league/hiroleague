@@ -19,6 +19,8 @@ history is built from it:
    its time ("a reminder, Today 8:00 AM"); a wake's transcript adds where Hiro was going with a message he started
    (Mind B's stamp), a reply's history doesn't; a picture carries its description; a past turn's tools are one line
    each before its reply, and a tool its turn's end cut off reads :data:`history_repair.CUT_TOOL_RESULT`.
+   The message one replies to, and an emoji on one, are a note above or under its words
+   (``domain/message_marks.py``); a message Hiro answered with an emoji alone is a whole exchange.
 5. A skill in use (``services/skills/loaded.py``) shows its whole text once, inside Hiro's message where it was read:
    the reply of the turn that read it, in place of that read's line, or the message of a conversation Hiro started
    with it. Any other read of a skill shows nothing: Hiro left it since, its conversation went quiet, or it is switched
@@ -39,7 +41,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -50,6 +52,7 @@ from hiro_commons.sqlite import opened
 from hiro_commons.timestamps import dated_datetime, human_datetime, parse_iso8601_utc, utc_now
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage
 
+from ...domain.message_marks import BY_HIRO, BY_PERSON, emojis_in, reply_to_in
 from ...domain.said import label_of, said_of
 from ...domain.skill_uses import SkillUse
 from ...services.skills import loaded
@@ -246,19 +249,40 @@ def person_words(row: dict[str, Any]) -> str:
     return text or "(an empty message)"
 
 
-def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: "SkillsShown", reply: bool) -> list[tuple[dict[str, Any], str]]:
+def reply_note(metadata: Mapping[str, Any] | None, *, by_hiro: bool) -> list[str]:
+    """The line above a message that replies to an earlier one, ``by_hiro`` or by the person; none for one that doesn't,
+    or whose message had no words to show. Pure."""
+    to = reply_to_in(metadata)
+    if to is None or not to["words"]:
+        return []
+    his = to["by"] == BY_HIRO
+    whose = ("your own" if his else "their") if by_hiro else ("your" if his else "their own")
+    return [f'[In reply to {whose} message: "{to["words"]}"]']
+
+
+def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: "SkillsShown", reply: bool,
+             name: str = "") -> list[tuple[dict[str, Any], str]]:
     """Each row with the words a turn reads for it: the person's words with their pictures; Hiro's with the texts of
-    the skills in use read there, the tools of the turn it answers, and its kind's label. For a ``reply``'s history the
-    label carries its time; for a wake's transcript, which gives every message its time on its own line, it carries
-    where Hiro was going with a message he started."""
+    the skills in use read there, the tools of the turn it answers, and its kind's label; both with the message they
+    reply to and the other's emoji. For a ``reply``'s history the label carries its time; for a wake's transcript, which
+    gives every message its time on its own line, it carries where Hiro was going with a message he started. ``name``:
+    what Hiro calls the person."""
     out: list[tuple[dict[str, Any], str]] = []
     tools_of: dict[str, list[str]] = {}
+    answered = {str((row.get("metadata") or {}).get("in_reply_to") or "") for row in rows if not _is_user(row)}
     for row in rows:
         meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
         body = str(row.get("body") or "")
         if _is_user(row):
-            tools_of[_id(row)] = _tool_lines(meta, live, skills.read_at.get(_id(row), ()), skills.skills)
-            out.append((row, person_words(row)))
+            used = _tool_lines(meta, live, skills.read_at.get(_id(row), ()), skills.skills)
+            emoji = emojis_in(meta).get(BY_HIRO)
+            out.append((row, "\n".join([*reply_note(meta, by_hiro=False), person_words(row),
+                                        *([f"[You reacted with {emoji}]"] if emoji else [])])))
+            if used and emoji and _id(row) not in answered:
+                # Answered with the emoji alone: what that turn did has no reply to sit in, so it is a line of Hiro's
+                out.append(({**row, "sender_type": "agent", "metadata": {}}, "\n".join(used)))
+            else:
+                tools_of[_id(row)] = used
             continue
         # A conversation Hiro started with a skill: its text sits inside that message while the skill is in use
         texts = [skill_text(skill) for skill in skills.read_at.get(_id(row), ())]
@@ -273,16 +297,18 @@ def _read_as(rows: list[dict[str, Any]], live: frozenset[str], *, skills: "Skill
             intent = str(stamp.get("intent") or "") if isinstance(stamp, dict) else ""
             body = f"[{label}{', ' + when if when else ''}{' — to: ' + intent if intent else ''}] {body}"
         lines = tools_of.pop(str(meta.get("in_reply_to") or ""), [])
-        out.append((row, "\n".join([*texts, *lines, body])))
+        emoji = emojis_in(meta).get(BY_PERSON)
+        out.append((row, "\n".join([*texts, *lines, *reply_note(meta, by_hiro=True), body,
+                                    *([f"[{name or 'The person'} reacted with {emoji}]"] if emoji else [])])))
     return out
 
 
 def to_messages(rows: list[dict[str, Any]], live: frozenset[str] = frozenset(),
-                skills: "SkillsShown | None" = None) -> list[AnyMessage]:
+                skills: "SkillsShown | None" = None, name: str = "") -> list[AnyMessage]:
     """Each row as the person's words or Hiro's; ``skills``: the skills in use, whose texts show where each was
-    read."""
+    read; ``name``: what Hiro calls the person."""
     return [HumanMessage(content=text) if _is_user(row) else AIMessage(content=text)
-            for row, text in _read_as(rows, live, skills=skills or SkillsShown(), reply=True)]
+            for row, text in _read_as(rows, live, skills=skills or SkillsShown(), reply=True, name=name)]
 
 
 def _dated(row: dict[str, Any]) -> str:
@@ -298,7 +324,7 @@ def transcript(rows: list[dict[str, Any]], name: str, live: frozenset[str] = fro
     and time and who wrote it ("you", or ``name``), and the words a reply's history gives it; a message's further
     lines (the text of a skill in use) sit indented under it. Pure."""
     lines: list[str] = []
-    for row, text in _read_as(rows, live, skills=skills or SkillsShown(), reply=False):
+    for row, text in _read_as(rows, live, skills=skills or SkillsShown(), reply=False, name=name):
         at = _dated(row)
         first, *rest = text.split("\n")
         head = f"- {at + ' · ' if at else ''}{name if _is_user(row) else 'you'}: {first}"
@@ -352,11 +378,12 @@ def _asked_at(workspace_path: Path, channel_id: int, current_id: str) -> datetim
 
 def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
             live: frozenset[str] = frozenset(), *, character_id: str = "", quiet: timedelta | None = None,
-            skills_on: bool = True, turn: loaded.TurnLoads | None = None) -> list[AnyMessage]:
+            skills_on: bool = True, turn: loaded.TurnLoads | None = None, name: str = "") -> list[AnyMessage]:
     """The turn's history, from the chat, oldest first (blocking). ``live``: the tools whose past results read as out of date;
     ``quiet``: memory's quiet gap, which tells one conversation from the next. With it and the skills on, the skills in
     use in the conversation going on show their texts where they were read, and every exchange since stays. ``turn``:
-    the running turn, handed the messages of this conversation the history leaves out."""
+    the running turn, handed the messages of this conversation the history leaves out. ``name``: what Hiro calls the
+    person."""
     from ...services.memory.windowed_ingest import ordered_turns
 
     now = utc_now()
@@ -367,7 +394,7 @@ def history(workspace_path: Path, channel_id: int, current_id: str, limit: int,
     kept = growing_window(rows, limit, _asked_at(workspace_path, channel_id, current_id), shown.keep)
     if turn is not None and quiet is not None:
         turn.earlier = left_out(workspace_path, channel_id, current_id, read, kept, now, quiet)
-    return to_messages(kept, live, shown)
+    return to_messages(kept, live, shown, name)
 
 
 def left_out(workspace_path: Path, channel_id: int, current_id: str, read: list[dict[str, Any]],

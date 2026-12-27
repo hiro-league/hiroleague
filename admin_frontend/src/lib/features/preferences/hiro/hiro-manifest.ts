@@ -3,6 +3,7 @@
  * of the tab is its character's (HiroTab.svelte, hiro-editor.svelte.ts), which no preference holds.
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
+import { EMOJI_WAY_LABELS, REPLY_WAY_LABELS } from '$lib/format/reply-ways';
 import type { PrefTabManifest } from '$lib/features/preferences/widgets/manifest/manifest-types';
 
 export const HIRO_MANIFEST: PrefTabManifest = {
@@ -18,7 +19,11 @@ export const HIRO_MANIFEST: PrefTabManifest = {
           kind: 'grid',
           fields: [
             { kind: 'aiProfile', path: 'llm.chat_profile' },
-            { kind: 'voiceProfile', path: 'voice.hiro_profile' }
+            { kind: 'voiceProfile', path: 'voice.hiro_profile' },
+            // How Hiro replies to whoever chose nothing of their own on People, and its voice's emojis (the Chats
+            // page's options hold them too)
+            { kind: 'select', path: 'voice.replies_with', options: REPLY_WAY_LABELS },
+            { kind: 'select', path: 'voice.emoji', options: EMOJI_WAY_LABELS }
           ]
         }
       ]

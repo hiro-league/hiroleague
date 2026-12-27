@@ -453,6 +453,7 @@ export type Model2 = string;
 export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
+export type Prompt1 = string;
 /**
  * USD a day; its calls stop until midnight once it is spent
  */
@@ -461,6 +462,14 @@ export type DailyLimitUSD2 = number;
  * The voice profile Hiro speaks its voice replies with. Empty = no voice replies.
  */
 export type HiroSVoice = string | null;
+/**
+ * Same as the message, text, voice, both, or random. A person's own choice comes first.
+ */
+export type HiroRepliesWith = "same" | "text" | "voice" | "both" | "random";
+/**
+ * Silent, one laugh for the laughing ones, or handed to the voice as written.
+ */
+export type EmojisInVoice = "silent" | "laugh" | "written";
 /**
  * Clips Hiro and the extensions had spoken, kept so the same words in the same voice are not paid for again. Once full, the oldest go first. 0 keeps none.
  */
@@ -1112,6 +1121,8 @@ export interface VoicePreferences {
   profiles: Profiles1;
   uses: Uses1;
   hiro_profile: HiroSVoice;
+  replies_with: HiroRepliesWith;
+  emoji: EmojisInVoice;
   clip_cache_mb: KeepSpokenClipsUpToMB;
 }
 export interface Profiles1 {
@@ -1126,6 +1137,7 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
+  prompt: Prompt1;
   max_cost_day: DailyLimitUSD2;
 }
 export interface Uses1 {

@@ -1,8 +1,9 @@
 """Voice profiles and the uses that point at them (``prefs.voice``, Phase 7b).
 
 A voice profile is a named way to speak: a Gemini speech model from the catalog (``google:…-tts``),
-a voice (Gemini's studio voices, its voice library, or our own designed voices ``voice_…``) and a
-speaking style in plain words. Gemini is the one voice provider: OpenAI's speech models retire on
+a voice (Gemini's studio voices, its voice library, or our own designed voices ``voice_…``), a
+speaking style in plain words, and the prompt the style, the reply's feeling and its action go in
+(``services/voice/style.py``). Gemini is the one voice provider: OpenAI's speech models retire on
 January 6, 2027 (a profile on one is moved to Gemini by ``convert_v6``). It is the speech counterpart
 of an AI profile (``models_ai.py``).
 
@@ -12,6 +13,8 @@ of an AI profile (``models_ai.py``).
   (HomeHiro's ``home:speak``). A speak request names a use, or a profile directly (an alert's or a
   Speak node's own pick).
 - ``hiro_profile``: the voice Hiro's spoken replies use (Phase 7b step 5), after the character's own.
+- ``replies_with``: how Hiro replies to whoever chose nothing of their own (``domain/reply_ways.py``).
+- ``emoji``: what becomes of a reply's emoji in its voice (``services/voice/spoken.py``).
 - ``clip_cache_mb``: spoken clips are kept on disk (``<workspace>/data/voice-clips``) so the same
   words in the same voice aren't paid for twice; Preferences → General → Logs. 0 keeps none.
 
@@ -21,9 +24,11 @@ The speaking itself runs in ``services/voice``.
 from __future__ import annotations
 
 import re
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from ..reply_ways import SAME, ReplyWay
 from .defaults import daily_limit_field, pref_field
 
 VOICE_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -32,6 +37,9 @@ VOICE_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _USE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # The providers whose speech the core speaks (catalog provider ids).
 VOICE_PROVIDERS: tuple[str, ...] = ("google",)
+
+# The prompt of a profile that has none of its own: with no feeling and no action, the voice is told the style alone
+VOICE_PROMPT = "{style}\n\n# Feeling\n{feeling}\n\n# Action\n{action}"
 
 
 class VoiceProfile(BaseModel):
@@ -46,6 +54,9 @@ class VoiceProfile(BaseModel):
     voice_label: str = Field(default="", max_length=128)
     # Tone, pace, accent, emotion in plain words; never read aloud (Gemini's style).
     style: str = Field(default="", max_length=2000)
+    # All the voice is told before the words, with places for {style}, {feeling} and {action}. A feeling takes the
+    # style's place; what is empty is left out with its heading.
+    prompt: str = Field(default=VOICE_PROMPT, max_length=4000)
     max_cost_day: float = daily_limit_field()
 
     @field_validator("label")
@@ -70,6 +81,11 @@ class VoiceProfile(BaseModel):
         if not voice:
             raise ValueError("a voice profile needs a voice")
         return voice
+
+    @field_validator("prompt")
+    @classmethod
+    def _prompt_or_default(cls, value: str) -> str:
+        return value if value.strip() else VOICE_PROMPT
 
     @property
     def provider(self) -> str:
@@ -109,6 +125,18 @@ class VoicePreferences(BaseModel):
         default=None,
         title="Hiro's voice",
         description="The voice profile Hiro speaks its voice replies with. Empty = no voice replies.",
+    )
+    # "same" as shipped, so a home that has a voice already keeps being answered as it is; the first voice picked in
+    # setup makes it "random" (services/setup/core_items.py)
+    replies_with: ReplyWay = pref_field(
+        default=SAME,
+        title="Hiro replies with",
+        description="Same as the message, text, voice, both, or random. A person's own choice comes first.",
+    )
+    emoji: Literal["silent", "laugh", "written"] = pref_field(
+        default="written",
+        title="Emojis in voice",
+        description="Silent, one laugh for the laughing ones, or handed to the voice as written.",
     )
     clip_cache_mb: int = pref_field(
         default=200,

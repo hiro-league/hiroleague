@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -17,13 +18,20 @@ from langchain_core.messages import AIMessage
 from hirocli.domain.character import seed_default_characters
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.runtime.agent_graph.config import ChatGraphConfig
-from hirocli.runtime.agent_graph.events import GRAPH_LLM_USAGE, GRAPH_TTS_COMPLETED
+from hirocli.runtime.agent_graph.events import (
+    GRAPH_EMOJI_ONLY,
+    GRAPH_LLM_USAGE,
+    GRAPH_REPLY_COMPLETED,
+    GRAPH_TTS_COMPLETED,
+)
 from hirocli.runtime.agent_graph.nodes.context import ContextNodes
 from hirocli.runtime.agent_graph.nodes.llm import LLMNodes
 from hirocli.runtime.agent_graph.nodes.memory import MemoryNodes
+from hirocli.runtime.agent_graph.nodes import tts as tts_module
 from hirocli.runtime.agent_graph.nodes.tts import TTSNodes
 from hirocli.runtime.preferences_runtime import WorkspacePreferencesRuntime
 from hirocli.runtime.tests.graph_fakes import FakeMemory, FakeVoiceEngine, echo_tool, make_agent_services
+from hirocli.services.voice.style import told
 from hiro_memory.testing import RecordingLedgerSink, ScriptedChatModel, ai_text, ai_tool_call
 
 
@@ -208,6 +216,9 @@ async def test_tts_gate_routing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
     assert tts.tts_gate({"reply_text": "hi", "request_voice_reply": True}) == "tts"
     assert tts.tts_gate({"reply_text": "hi", "request_voice_reply": False}) == "finalize"
     assert tts.tts_gate({"reply_text": None}) == "finalize"
+    assert tts.tts_gate({"reply_text": None, "request_voice_reply": True}) == "finalize"
+    # A reply that is only a link has nothing to say
+    assert tts.tts_gate({"reply_text": "https://example.com/a", "request_voice_reply": True}) == "finalize"
 
 
 @pytest.mark.asyncio
@@ -236,12 +247,12 @@ async def test_tts_node_speaks_mp3_with_the_voice_profile(
             "inbound_id": "in-tts",
             "chat_channel_id": 3,
             "character_id": "hiro",
-            "reply_text": "hello there",
+            "reply_text": "hello there\nhttps://example.com/a",
             "reply_id": "reply-1",
         },
         events.append,
     )
-    assert fake.calls and fake.calls[0][1] == "hello there"
+    assert fake.calls and fake.calls[0][1] == "hello there."
     assert result["reply_audio"]["media_type"] == "audio/mpeg"
     tts_events = [e for e in events if e.get("event") == GRAPH_TTS_COMPLETED]
     assert len(tts_events) == 1
@@ -264,7 +275,8 @@ async def test_tts_node_fills_usage_for_the_ledger(tmp_path: Path, monkeypatch: 
     from hirocli.services.voice.kit import Speech
 
     speech = Speech(b"\x00\x00" * 24000, 24000, 2.0, 0.01, True, tokens_in=9, tokens_out=50)
-    built = build_tts_attachment_and_payload(b"mp3", speech, _voice().profile, "hello there", reply_id="r")
+    built = build_tts_attachment_and_payload(b"mp3", speech, _voice().profile, "hello there", reply_id="r",
+                                             pieces=[])
     assert built.usage_counts["tts_text_tokens"] == 9
     assert built.usage_counts["tts_audio_tokens"] == 50
     assert built.usage_counts["tts_audio_seconds"] == 2.0
@@ -302,6 +314,85 @@ async def test_tts_node_engine_failure_degrades(tmp_path: Path, monkeypatch: pyt
     assert not any(e.get("event") == GRAPH_TTS_COMPLETED for e in events)
 
 
+async def _spoken_reply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, felt: dict | None = None, late: bool = False,
+                        engine_=None, prefs: dict | None = None, **state) -> tuple[FakeVoiceEngine, dict, list[dict]]:
+    """One reply through the voice step: what the engine was asked, the step's answer, its events. ``felt`` is what
+    the reply was kept with (None: nothing), unless it is ``late``."""
+    from hirocli.services.voice import engine
+
+    ensure_data_db(tmp_path)
+    runtime = WorkspacePreferencesRuntime(tmp_path)
+    if prefs:
+        runtime.update_many(prefs)
+    monkeypatch.setattr("hirocli.domain.preferences.resolve_character_voice", lambda *a, **k: _voice())
+    fake = engine_ or FakeVoiceEngine(seconds=0.2)
+    monkeypatch.setattr(engine, "synthesize", fake.synthesize)
+    tts = _tts(tmp_path, prefs=runtime)
+    if not late:
+        tts.services.felt.give("reply-1", felt)
+    events: list[dict] = []
+    result = await tts.tts_node({"inbound_id": "in-1", "chat_channel_id": 3, "character_id": "hiro", "reply_id": "reply-1",
+                                 "reply_text": "All done.", "voice_feels": True, **state}, events.append)
+    return fake, result, events
+
+
+@pytest.mark.asyncio
+async def test_a_long_reply_is_said_in_pieces_each_with_the_replys_feeling(tmp_path, monkeypatch) -> None:
+    text = ("The match starts at nine tonight, and the whole street is coming over. "
+            "Bring your red scarf, the lucky one, and tell your cousin to come early.")
+    fake, result, events = await _spoken_reply(tmp_path, monkeypatch, reply_text=text,
+                                               felt={"feeling": "excited", "strength": 0.8})
+    assert len(fake.calls) == 2 and " ".join(said for _, said in fake.calls) == text
+    assert {told(p) for p, _ in fake.calls} == {"# Feeling\nvery excited, thrilled"}
+    [payload] = [e["payload"] for e in events if e["event"] == GRAPH_TTS_COMPLETED]
+    assert [p["text"] for p in payload["pieces"]] == [said for _, said in fake.calls]
+    assert [(p["start_ms"], p["end_ms"]) for p in payload["pieces"]] == [(0, 200), (700, 900)]
+    assert payload["duration_ms"] == 900 and result["reply_audio"]["pieces"] == payload["pieces"]
+    # What both pieces used: 14 tokens in, 50 out, 0.4 s
+    assert (payload["input_text_tokens"], payload["output_audio_tokens"], payload["generated_audio_seconds"]) == (14, 50, 0.4)
+
+
+@pytest.mark.asyncio
+async def test_one_piece_that_fails_leaves_the_reply_with_no_voice(tmp_path, monkeypatch, caplog) -> None:
+    class SecondFails(FakeVoiceEngine):
+        async def synthesize(self, workspace_path, profile, text, payer=None):
+            self._mode = "fail" if self.calls else "ok"
+            return await super().synthesize(workspace_path, profile, text, payer)
+
+    _fake, result, events = await _spoken_reply(
+        tmp_path, monkeypatch, engine_=SecondFails(seconds=0.2),
+        reply_text=("The first half of this reply was made without any trouble at all, as always. "
+                    "The second half of it was not made at all, because the provider stopped."))
+    assert result == {} and [e["event"] for e in events] == ["graph.error"]
+    [line] = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert "tts" in line.getMessage()
+
+
+@pytest.mark.asyncio
+@pytest.mark.asyncio
+async def test_a_feeling_that_comes_too_late_leaves_the_voice_without_one(tmp_path, monkeypatch) -> None:
+    import time
+
+    started = time.monotonic()
+    fake, result, _ = await _spoken_reply(tmp_path, monkeypatch, late=True, prefs={"feelings.time_limit_s": 0.5})
+    assert told(fake.calls[0][0]) == "warm" and result["reply_audio"]
+    assert 0.4 < time.monotonic() - started < 5
+
+
+@pytest.mark.asyncio
+async def test_a_voice_carries_no_feeling_with_the_switch_or_the_characters_feelings_off(tmp_path, monkeypatch) -> None:
+    fake, _, _ = await _spoken_reply(tmp_path, monkeypatch, voice_feels=False, felt={"feeling": "excited", "strength": 1.0})
+    assert told(fake.calls[0][0]) == "warm"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("way", "said"), [
+    ("silent", "You won again."), ("laugh", "You won again. <laugh>"), ("written", "You won again. 😂😂")])
+async def test_the_emojis_in_a_voice_follow_the_setting(tmp_path, monkeypatch, way, said) -> None:
+    fake, _, _ = await _spoken_reply(tmp_path, monkeypatch, reply_text="You won again 😂😂", prefs={"voice.emoji": way})
+    assert fake.calls[0][1] == said
+
+
 @pytest.mark.asyncio
 async def test_tts_node_skips_missing_character(tmp_path: Path) -> None:
     tts = _tts(tmp_path)
@@ -329,11 +420,22 @@ async def test_with_the_characters_feelings_on_the_reply_is_asked_for_its_output
     on = await context.compose_context_node({"knowledge_sources": [], "feelings": True}, lambda _e: None)
     section = on["turn_context"].split("## Output format", 1)[1]
     assert section.startswith("\n\nAnswer with this form only:\n\n{\n")
-    assert '"reply":       "string: Your reply to the person, exactly as the person reads it"' in section
+    assert '"reply":       "string: Your reply to the person, exactly as the person reads it; empty when' in section
     assert '"feeling":' in section and '"strength":' in section
-    # Off: no form, and the reply answers in its own words as before
+
+
+@pytest.mark.asyncio
+async def test_with_the_feelings_off_the_form_asks_for_the_reply_the_emoji_and_the_quote(tmp_path: Path) -> None:
+    ensure_data_db(tmp_path)
+    context = _context(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
     off = await context.compose_context_node({"knowledge_sources": []}, lambda _e: None)
-    assert "## Output format" not in off["turn_context"]
+    section = off["turn_context"].split("## Output format\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert section == (
+        'Answer with this form only:\n\n{\n'
+        '  "reply": "string: Your reply to the person, exactly as the person reads it; empty when the emoji says it all",\n'
+        '  "emoji": "string: The emoji you put on the person\'s message; empty when you put none",\n'
+        '  "quote": "string: The earlier message your reply goes back to, so the person sees which one you mean: a few '
+        'words of it, exactly as they stand in the conversation; empty when there is none"\n}')
 
 
 @pytest.mark.asyncio
@@ -363,10 +465,52 @@ async def test_memory_out_sends_an_answer_that_isnt_the_form_as_plain_words(
 
 
 @pytest.mark.asyncio
-async def test_memory_out_leaves_the_answer_as_it_is_while_the_feelings_are_off(tmp_path: Path) -> None:
+async def test_memory_out_reads_the_form_without_its_feeling_while_the_feelings_are_off(tmp_path: Path) -> None:
     ensure_data_db(tmp_path)
     memory = _memory(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
-    text = '{"reply": "x", "feeling": "happy"}'
-    out = await memory.memory_out_node({"messages": [AIMessage(content=text)], "inbound_id": "in-1"},
-                                       lambda _e: None)
-    assert out["reply_text"] == text
+    text = '{"reply": "x", "emoji": "😂", "quote": "a duck", "feeling": "happy"}'
+    events: list = []
+    out = await memory.memory_out_node({"messages": [AIMessage(content=text)], "inbound_id": "in-1"}, events.append)
+    assert out["reply_text"] == "x"
+    [payload] = [e["payload"] for e in events if e.get("event") == GRAPH_REPLY_COMPLETED]
+    assert (payload["emoji"], payload["quote"]) == ("😂", "a duck") and not payload.get("expression")
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_is_an_emoji_alone_ends_the_turn_with_no_reply(tmp_path: Path) -> None:
+    ensure_data_db(tmp_path)
+    memory = _memory(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
+    events: list = []
+    out = await memory.memory_out_node(
+        {"messages": [AIMessage(content='{"reply": "", "emoji": "❤️", "quote": ""}')], "inbound_id": "in-1",
+         "feelings": True}, events.append)
+    assert not out.get("reply_text") and out["emoji_alone"] == "❤️"
+    assert [e["payload"]["emoji"] for e in events if e.get("event") == GRAPH_EMOJI_ONLY] == ["❤️"]
+    assert not [e for e in events if e.get("event") == GRAPH_REPLY_COMPLETED]
+
+
+# --- the chat's voice asks the place's switch before it pays ---
+
+
+@pytest.mark.parametrize(("mode", "goes"), [("off", "finalize"), ("fake", "tts")])
+@pytest.mark.asyncio
+async def test_voices_off_or_a_stand_in_here_never_pay_for_a_voice(tmp_path: Path, monkeypatch, mode: str, goes: str) -> None:
+    ensure_data_db(tmp_path)
+    monkeypatch.setattr(tts_module.switchboard, "mode", lambda _system: mode)
+
+    async def paid(*_a: Any, **_k: Any) -> None:
+        raise AssertionError("a voice was paid for")
+
+    monkeypatch.setattr("hirocli.services.voice.in_pieces.say", paid)
+    monkeypatch.setattr("hirocli.services.voice.audio.to_mp3", lambda pcm, _rate: pcm[:4])
+    node = _tts(tmp_path, prefs=WorkspacePreferencesRuntime(tmp_path))
+    state = {"inbound_id": "in-1", "character_id": "hiro", "reply_id": "r-1", "reply_text": "It opens at eight.",
+             "request_voice_reply": True}
+    assert node.tts_gate(state) == goes
+    if mode != "fake":
+        return
+    events: list = []
+    out = await node.tts_node(state, events.append)
+    [payload] = [e["payload"] for e in events if e.get("event") == GRAPH_TTS_COMPLETED]
+    assert payload["provider"] == "fake" and out["reply_audio"]["audio_b64"]
+    assert [piece["text"] for piece in payload["pieces"]] == ["It opens at eight."]

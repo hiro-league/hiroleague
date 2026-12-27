@@ -26,6 +26,7 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from .data_store import data_db_path, ensure_data_db, json_keys_set, writing
 from .media_store import audio_extension_for_media_type
 from .message_attachments import attachment_item
+from .message_marks import REPLY_TO_KEY, reply_to_in
 from .said import ON_PAGES_SQL
 
 log = Logger.get("MSG_STORE")
@@ -130,7 +131,8 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         body=text_body,
         # Kept before its turn: the turn's state ("received" until it starts), and where an answer goes, so a message
         # a restart left unanswered can still be told it was missed (runtime/missed_messages.py)
-        metadata={"agent": {"status": RECEIVED}, ROUTING_KEY: _reply_routing(msg)},
+        metadata={"agent": {"status": RECEIVED}, ROUTING_KEY: _reply_routing(msg),
+                  **({REPLY_TO_KEY: to} if (to := reply_to_in(msg.routing.metadata)) else {})},
         created_at=None,
     )
 

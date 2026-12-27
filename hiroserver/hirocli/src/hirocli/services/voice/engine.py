@@ -38,6 +38,7 @@ from ..ai_ask.gate import GateLimitReached, Payer, check, record
 from . import audio, gemini_speech
 from .kit import MAX_CHARS, Speech
 from .net import VoiceError
+from .style import told
 
 log = Logger.get("VOICE")
 
@@ -105,7 +106,7 @@ async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str, pay
     key = api_key(workspace_path, profile.provider)
     started = time.monotonic()
     try:
-        speech = await gemini_speech.speak(said, api_key=key, model=profile.model_name, voice=profile.voice, style=profile.style)
+        speech = await gemini_speech.speak(said, api_key=key, model=profile.model_name, voice=profile.voice, style=told(profile))
     except Exception:
         record(workspace_path, payer, kind="speech", model_id=profile.model, billing="api",
                ms=int((time.monotonic() - started) * 1000), result="failed")
@@ -162,7 +163,7 @@ def kept(clip_id: str) -> Clip | None:
 
 
 def _cache_key(profile: VoiceProfile, text: str) -> str:
-    said = {"model": profile.model, "voice": profile.voice, "style": profile.style}
+    said = {"model": profile.model, "voice": profile.voice, "style": told(profile)}
     return hashlib.sha256(json.dumps([said, text.strip()], sort_keys=True).encode()).hexdigest()
 
 

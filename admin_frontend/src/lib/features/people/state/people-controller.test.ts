@@ -23,6 +23,7 @@ const person = (over: Partial<Person> = {}): Person => ({
   whatsapp: '',
   whatsapp_reminders: true,
   hiro_writes_first: false,
+  replies_with: '',
   role_id: 'adult',
   role_ids: ['adult'],
   sign_in: 'mia',

@@ -1,45 +1,36 @@
 <script lang="ts">
   // A message's voice, beside its bubble: a small play button with its length. Pressed, it plays and opens into a wider
-  // player with a slider and the speed (one is open at a time). The sound is fetched at the first press.
+  // player with a slider and the speed (one is open at a time). The sound is the admin's one player's, so Hiro's window
+  // shows and controls the same one, and it goes on when this message leaves the page.
   // Built from: shadcn's Button and Slider; the player around them is new (the browser's own can't be this small).
-  import { tick } from 'svelte';
   import { LoaderCircle, Pause, Play, VolumeX } from '@lucide/svelte';
   import { errorMessage } from '$kit/api/client';
   import { Button } from '$kit/components/ui/button/index.js';
   import { Slider } from '$kit/components/ui/slider/index.js';
-  import {
-    chatAudioPlaybackRate,
-    openVoicePlayer,
-    takeoverChatAudioPlayback,
-    releaseChatAudioPlayback
-  } from '$lib/features/chat-channels/chat-audio-coordinator';
+  import { openVoicePlayer } from '$lib/features/chat-channels/chat-audio-coordinator';
   import PlaybackSpeedButton from '$lib/features/chat-channels/messages/PlaybackSpeedButton.svelte';
   import { playerShift } from '$lib/features/chat-channels/shared/player-place';
   import { recordedLabel } from '$lib/features/chat-channels/shared/recording-clock';
-  import { fetchChatMessageAttachmentBlob, parseMessageAttachmentSlot } from '$lib/api/chat-channels';
+  import { voicePlayer } from '$lib/features/chat-channels/voice-player.svelte';
   import type { ChatMessageContentItem } from '$lib/api/chat-channels';
 
   type Props = {
     channelId: number;
     externalMessageId: string;
     audioItem: ChatMessageContentItem;
+    /** Hiro's own message: its face says it. */
+    hiro: boolean;
     /** The side the open player grows to: the one the message isn't on. */
     grows: 'left' | 'right';
   };
 
-  let { channelId, externalMessageId, audioItem, grows }: Props = $props();
+  let { channelId, externalMessageId, audioItem, hiro, grows }: Props = $props();
   const uid = $props.id();
 
   /** The open player's width (px). */
   const WIDTH = 288;
 
-  let url = $state<string | null>(null);
   let problem = $state<string | null>(null);
-  let loading = $state(false);
-  let audioEl = $state<HTMLAudioElement | null>(null);
-  let at = $state(0);
-  let duration = $state(NaN);
-  let paused = $state(true);
   let box = $state<HTMLDivElement | null>(null);
   let shift = $state(0);
 
@@ -49,71 +40,42 @@
     const made = audioItem.metadata?.optimistic_audio_url;
     return typeof made === 'string' && made ? made : null;
   });
-  const keptMs = $derived(Number(audioItem.metadata?.duration_ms) || 0);
-  /** In seconds. A recording made in the browser doesn't know its own length: the message does. */
-  const length = $derived(Number.isFinite(duration) && duration > 0 ? duration : keptMs / 1000);
+  /** This message's voice is the one in the player, whoever started it. */
+  const mine = $derived(voicePlayer.clip?.messageId === externalMessageId);
+  const loading = $derived(voicePlayer.loading === externalMessageId);
+  const playing = $derived(mine && voicePlayer.playing);
+  const at = $derived(mine ? voicePlayer.at : 0);
+  /** In seconds. */
+  const length = $derived((mine && voicePlayer.length) || (Number(audioItem.metadata?.duration_ms) || 0) / 1000);
 
   $effect(() => {
     void externalMessageId;
-    url = ownCopy;
+    const url = ownCopy;
     return () => {
-      if (url) URL.revokeObjectURL(url);
-      url = null;
+      if (url) voicePlayer.release(url);
       problem = null;
-      at = 0;
     };
   });
-
-  $effect(() => {
-    const el = audioEl;
-    return () => {
-      if (el) releaseChatAudioPlayback(el);
-    };
-  });
-
-  $effect(() => {
-    if (!audioEl) return;
-    audioEl.defaultPlaybackRate = audioEl.playbackRate = $chatAudioPlaybackRate;
-  });
-
-  async function load(): Promise<boolean> {
-    if (url) return true;
-    const id = externalMessageId;
-    loading = true;
-    try {
-      const blob = await fetchChatMessageAttachmentBlob(channelId, id, parseMessageAttachmentSlot(audioItem.body) ?? 0);
-      if (id !== externalMessageId || !box) return false; // its message left the page meanwhile
-      url = URL.createObjectURL(blob);
-      return true;
-    } catch (e) {
-      problem = errorMessage(e);
-      return false;
-    } finally {
-      loading = false;
-    }
-  }
 
   async function play() {
-    if (loading || !(await load())) return;
     openVoicePlayer.set(uid);
-    await tick();
+    if (mine) return voicePlayer.resume();
     try {
-      await audioEl?.play();
+      await voicePlayer.play({ channelId, messageId: externalMessageId, audio: audioItem, hiro });
     } catch (e) {
-      // A pause before it began is no problem
-      if (e instanceof DOMException && e.name === 'AbortError') return;
       problem = errorMessage(e);
       close();
     }
   }
 
+  const press = () => (playing ? voicePlayer.pause() : void play());
+
   function close() {
-    audioEl?.pause();
     if (open) openVoicePlayer.set(null);
   }
 
   /** The open player keeps its place in the row as the window changes, and a click elsewhere puts one that isn't
-   *  playing back to its small button. */
+   *  playing back to its small button, which goes on from the same place. */
   function opened(node: HTMLElement) {
     const row = box?.parentElement;
     const keep = new ResizeObserver(() => {
@@ -121,7 +83,7 @@
     });
     if (row) keep.observe(row);
     const onDown = (e: PointerEvent) => {
-      if (paused && !node.contains(e.target as Node)) close();
+      if (!playing && !node.contains(e.target as Node)) close();
     };
     document.addEventListener('pointerdown', onDown);
     return () => {
@@ -136,12 +98,12 @@
     variant="outline"
     size="sm"
     class={['rounded-full pr-2.5 pl-2 text-xs tabular-nums', open && 'invisible']}
-    disabled={!!problem}
-    aria-label={problem ? 'This voice message is not available' : 'Play the voice message'}
-    onclick={() => void play()}
+    disabled={!!problem || loading}
+    aria-label={problem ? 'This voice message is not available' : playing ? 'Pause the voice message' : 'Play the voice message'}
+    onclick={press}
   >
-    {#if problem}<VolumeX size={14} />{:else if loading}<LoaderCircle size={14} class="animate-spin" />{:else}<Play size={14} fill="currentColor" />{/if}
-    {length ? recordedLabel(length * 1000) : ''}
+    {#if problem}<VolumeX size={14} />{:else if loading}<LoaderCircle size={14} class="animate-spin" />{:else if playing}<Pause size={14} fill="currentColor" />{:else}<Play size={14} fill="currentColor" />{/if}
+    {length ? recordedLabel((mine && !voicePlayer.ended ? at : length) * 1000) : ''}
   </Button>
   {#if open}
     <div
@@ -155,11 +117,12 @@
       <Button
         size="icon"
         class="rounded-full"
-        aria-label={paused ? 'Play' : 'Pause'}
-        title={paused ? 'Play' : 'Pause'}
-        onclick={() => (paused ? void play() : audioEl?.pause())}
+        aria-label={playing ? 'Pause' : 'Play'}
+        title={playing ? 'Pause' : 'Play'}
+        disabled={loading}
+        onclick={press}
       >
-        {#if paused}<Play size={15} fill="currentColor" />{:else}<Pause size={15} fill="currentColor" />{/if}
+        {#if loading}<LoaderCircle size={15} class="animate-spin" />{:else if playing}<Pause size={15} fill="currentColor" />{:else}<Play size={15} fill="currentColor" />{/if}
       </Button>
       <!-- In tenths of a second, so the slider's steps are whole numbers -->
       <Slider
@@ -168,7 +131,7 @@
         max={Math.max(1, Math.ceil(length * 10))}
         step={1}
         value={Math.min(Math.round(at * 10), Math.ceil(length * 10))}
-        onValueChange={(v: number) => (at = v / 10)}
+        onValueChange={(v: number) => mine && voicePlayer.seek(v / 10)}
         class="min-w-0 flex-1"
         aria-label="Place in the voice message"
       />
@@ -177,17 +140,5 @@
       </span>
       <PlaybackSpeedButton class="rounded-full" />
     </div>
-  {/if}
-  {#if url}
-    <audio
-      bind:this={audioEl}
-      src={url}
-      preload="metadata"
-      bind:currentTime={at}
-      bind:duration
-      bind:paused
-      onplay={() => audioEl && takeoverChatAudioPlayback(audioEl, externalMessageId)}
-      onpause={() => audioEl && releaseChatAudioPlayback(audioEl)}
-    ></audio>
   {/if}
 </div>

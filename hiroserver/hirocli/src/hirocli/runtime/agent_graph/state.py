@@ -97,6 +97,7 @@ class ReplyAudio(TypedDict):
     media_type: str
     size: int
     duration_ms: int | None
+    pieces: list[dict[str, Any]]  # where each piece of the text is in the clip: text, start_ms, end_ms
     media_path: str
     audio_b64: str
 
@@ -142,7 +143,12 @@ class GraphState(TypedDict, total=False):
     character_id: str
     data_user_id: int
     model_id: str
+    # This reply is said aloud, by how Hiro replies to the person (``domain/reply_ways.py``)
     request_voice_reply: bool
+    # Its voice stands for its words (WhatsApp): they wait for it, and go when it can't
+    voice_alone: bool
+    # Its voice carries its feeling: the character's feelings on, and the owner's switch for a reply's
+    voice_feels: bool
     voice_input_allowed: bool
     tools_enabled: bool
     # The tools this turn offers the model: those its person may use (Permissions phase 4)
@@ -216,6 +222,8 @@ class GraphState(TypedDict, total=False):
     reply_text: str | None
     # Set by memory_out_node; consumed by tts_node to address the persisted reply row.
     reply_id: str | None
+    # The emoji Hiro answered with when it stands alone: a turn with no words that is complete
+    emoji_alone: str | None
     reply_audio: ReplyAudio | None
 
     # --- Bookkeeping ---

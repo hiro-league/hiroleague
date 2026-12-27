@@ -120,6 +120,9 @@ def register(people_app: typer.Typer, console: Console) -> None:
         hiro_writes_first: Optional[bool] = typer.Option(
             None, "--hiro-writes-first/--no-hiro-writes-first", help="Hiro may write to them first."
         ),
+        replies_with: Optional[str] = typer.Option(
+            None, "--replies-with", help="How Hiro replies to them: same, text, voice, both, random ('' = the house's)."
+        ),
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
         """Change a person's name, what Hiro calls them, role or number."""
@@ -131,7 +134,8 @@ def register(people_app: typer.Typer, console: Console) -> None:
             lambda: run_tool(
                 PersonUpdateTool(),
                 person=person, name=name, role_ids=role or None, calls_them=calls_them, whatsapp=whatsapp,
-                whatsapp_reminders=whatsapp_reminders, hiro_writes_first=hiro_writes_first, workspace=workspace,
+                whatsapp_reminders=whatsapp_reminders, hiro_writes_first=hiro_writes_first,
+                replies_with=replies_with, workspace=workspace,
             ),
         )
         console.print(f"[green]Saved[/green] [bold]{result.person['name']}[/bold].")

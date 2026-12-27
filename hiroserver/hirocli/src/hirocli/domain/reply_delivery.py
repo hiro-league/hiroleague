@@ -98,6 +98,8 @@ class DeliveryRow:
     waits: bool
     text: str
     said: dict[str, Any]
+    # The earlier message it quotes (``domain/message_marks.py``), for its frame; {} for none
+    reply_to: dict[str, Any] = field(default_factory=dict)
     # The feeling the message carries (Hiro Row 1 - Body), for its frame; {} for none
     expression: dict[str, Any] = field(default_factory=dict)
 
@@ -121,7 +123,8 @@ _SELECT = (
     "SELECT m.id, m.external_id, p.key, p.value, m.body, m.created_at, "
     "coalesce(json_extract(m.metadata, '$.in_reply_to'), ''), m.channel_id, "
     "coalesce(json_extract(m.metadata, '$.said'), '{}'), "
-    "coalesce(json_extract(m.metadata, '$.expression'), '{}') " + _FROM
+    "coalesce(json_extract(m.metadata, '$.expression'), '{}'), "
+    "coalesce(json_extract(m.metadata, '$.reply_to'), '{}') " + _FROM
 )
 
 
@@ -138,6 +141,7 @@ def _row(values: tuple[Any, ...]) -> DeliveryRow:
     earliest = details.get("earliest")
     said = json.loads(values[8]) if isinstance(values[8], str) else {}
     felt = json.loads(values[9]) if isinstance(values[9], str) else {}
+    reply_to = json.loads(values[10]) if isinstance(values[10], str) else {}
     return DeliveryRow(
         id=int(values[0]), external_id=str(values[1]), channel=str(values[2]), state=str(details.get("state") or ""),
         to=str(details.get("to") or ""), body=str(values[4] or ""), created_at=str(values[5]),
@@ -145,7 +149,7 @@ def _row(values: tuple[Any, ...]) -> DeliveryRow:
         next_try=_moment(details.get("next_try"), created), until=_moment(details.get("until"), created),
         earliest=_moment(earliest, created) if earliest else None, waits=bool(details.get("waits", True)),
         text=str(details.get("text") or ""), said=said if isinstance(said, dict) else {},
-        expression=felt if isinstance(felt, dict) else {},
+        expression=felt if isinstance(felt, dict) else {}, reply_to=reply_to if isinstance(reply_to, dict) else {},
     )
 
 

@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../application/providers.dart';
 import '../../../../core/constants/app_strings.dart';
 import '../../../../core/errors/app_exception.dart';
+import '../../../../domain/models/message/message_marks.dart';
+import '../message_bubble/message_quote.dart';
 import 'mic_permission_dialog.dart';
 
 class MessageInputBar extends ConsumerStatefulWidget {
@@ -54,9 +56,10 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
       vsync: this,
       duration: const Duration(milliseconds: 800),
     );
-    _pulseAnim = Tween<double>(begin: 1.0, end: 1.35).animate(
-      CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut),
-    );
+    _pulseAnim = Tween<double>(
+      begin: 1.0,
+      end: 1.35,
+    ).animate(CurvedAnimation(parent: _pulseCtrl, curve: Curves.easeInOut));
   }
 
   // ---------------------------------------------------------------------------
@@ -73,8 +76,13 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
     if (text.isEmpty) return;
     _controller.clear();
     final sender = ref.read(messageSendProvider.notifier);
+    final replyTo = _takeReply();
     try {
-      await sender.sendText(channelId: widget.channelId, text: text);
+      await sender.sendText(
+        channelId: widget.channelId,
+        text: text,
+        replyTo: replyTo,
+      );
     } on AppException catch (e) {
       if (mounted) _showError('${AppStrings.messageSendFailed}: ${e.message}');
     } catch (_) {
@@ -82,12 +90,16 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
     }
   }
 
+  QuotedMessage? _takeReply() =>
+      ref.read(replyingProvider(widget.channelId).notifier).take();
+
   /// Desktop / hardware keyboard: Enter sends, Shift+Enter keeps multiline newline.
   KeyEventResult _onMessageKeyEvent(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final isEnter =
-        key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter;
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter;
     if (!isEnter) return KeyEventResult.ignored;
     if (HardwareKeyboard.instance.isShiftPressed) {
       return KeyEventResult.ignored;
@@ -185,10 +197,12 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
     MessageSendNotifier sender,
     AudioRecordingResult result,
   ) async {
+    final replyTo = _takeReply();
     try {
       await sender.sendAudio(
         channelId: widget.channelId,
         recordingResult: result,
+        replyTo: replyTo,
       );
     } on AppException catch (e) {
       if (mounted) _showError('${AppStrings.audioSendFailed}: ${e.message}');
@@ -232,7 +246,8 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
     final padding = MediaQuery.paddingOf(context);
     // Inset above the composer so the mic/text row stays clear and tappable,
     // especially on web where the default float sits on the input strip.
-    final bottomMargin = padding.bottom +
+    final bottomMargin =
+        padding.bottom +
         _snackBarAboveComposerApproxHeight +
         _snackBarGapAboveComposer;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -255,6 +270,7 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
   @override
   Widget build(BuildContext context) {
     ref.listen<RecordingState>(recordingProvider, _onRecordingStateChange);
+    final replyTo = ref.watch(replyingProvider(widget.channelId));
 
     final cs = Theme.of(context).colorScheme;
     final isConnected = ref.watch(gatewayProvider) is GatewayConnected;
@@ -262,14 +278,16 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
     final voiceInputAvailable =
         ref.watch(channelCapabilitiesProvider(widget.channelId))?.input.voice ??
         true;
-    final RecordingActive? activeState =
-        recordingState is RecordingActive ? recordingState : null;
+    final RecordingActive? activeState = recordingState is RecordingActive
+        ? recordingState
+        : null;
     final isRecording = activeState != null;
 
     final threshold = _cancelThreshold(context);
     // progress ∈ [0, 1]: 0 = no drag, 1 = at cancel threshold.
-    final dragProgress =
-        threshold != 0 ? (_dragOffset / threshold).clamp(0.0, 1.0) : 0.0;
+    final dragProgress = threshold != 0
+        ? (_dragOffset / threshold).clamp(0.0, 1.0)
+        : 0.0;
 
     return SafeArea(
       top: false,
@@ -277,102 +295,118 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
         padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
         decoration: BoxDecoration(
           color: cs.surface,
-          border: Border(
-            top: BorderSide(color: cs.outlineVariant, width: 0.5),
-          ),
+          border: Border(top: BorderSide(color: cs.outlineVariant, width: 0.5)),
         ),
         // clipBehavior: none lets the enlarged mic overflow the bar edges.
         clipBehavior: Clip.none,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // Left side: timer when recording, text field when idle.
-            Expanded(
-              child: activeState != null
-                  ? _RecordingTimer(
-                      elapsedSeconds: activeState.elapsedSeconds,
-                      pulseAnimation: _pulseAnim,
-                    )
-                  : TextField(
-                      controller: _controller,
-                      focusNode: _focusNode,
-                      enabled: isConnected,
-                      maxLines: 5,
-                      minLines: 1,
-                      textInputAction: TextInputAction.newline,
-                      keyboardType: TextInputType.multiline,
-                      decoration: InputDecoration(
-                        hintText: isConnected
-                            ? AppStrings.chatInputHint
-                            : AppStrings.chatConnecting,
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(24),
-                          borderSide: BorderSide.none,
-                        ),
-                        filled: true,
-                        fillColor: cs.surfaceContainerHigh,
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 10),
-                        isDense: true,
-                      ),
-                    ),
+            // Always here, so the row under it keeps its place in the tree
+            _ReplyingTo(
+              quote: replyTo,
+              onCancel: ref
+                  .read(replyingProvider(widget.channelId).notifier)
+                  .cancel,
             ),
-            const SizedBox(width: 8),
-            // Send button or mic button. Both resolve to the same tree slot —
-            // Flutter updates in-place, keeping the gesture recognizer alive.
-            if (_hasText && !isRecording)
-              AnimatedOpacity(
-                opacity: isConnected ? 1.0 : 0.5,
-                duration: const Duration(milliseconds: 150),
-                child: IconButton.filled(
-                  onPressed: (isConnected && _hasText) ? _sendText : null,
-                  icon: const Icon(Icons.send_rounded),
-                  style: IconButton.styleFrom(
-                    backgroundColor: cs.primary,
-                    foregroundColor: cs.onPrimary,
-                  ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // Left side: timer when recording, text field when idle.
+                Expanded(
+                  child: activeState != null
+                      ? _RecordingTimer(
+                          elapsedSeconds: activeState.elapsedSeconds,
+                          pulseAnimation: _pulseAnim,
+                        )
+                      : TextField(
+                          controller: _controller,
+                          focusNode: _focusNode,
+                          enabled: isConnected,
+                          maxLines: 5,
+                          minLines: 1,
+                          textInputAction: TextInputAction.newline,
+                          keyboardType: TextInputType.multiline,
+                          decoration: InputDecoration(
+                            hintText: isConnected
+                                ? AppStrings.chatInputHint
+                                : AppStrings.chatConnecting,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(24),
+                              borderSide: BorderSide.none,
+                            ),
+                            filled: true,
+                            fillColor: cs.surfaceContainerHigh,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
+                            isDense: true,
+                          ),
+                        ),
                 ),
-              )
-            else
-              // RawGestureDetector with a short 150ms hold duration instead of
-              // Flutter's default ~500ms — makes recording feel instant.
-              RawGestureDetector(
-                gestures: {
-                  LongPressGestureRecognizer:
-                      GestureRecognizerFactoryWithHandlers<
-                          LongPressGestureRecognizer>(
-                    () => LongPressGestureRecognizer(
-                      duration: const Duration(milliseconds: 150),
-                    ),
-                    (instance) {
-                      instance
-                        ..onLongPressStart =
-                            isConnected ? _onLongPressStart : null
-                        ..onLongPressMoveUpdate =
-                            isConnected ? _onLongPressMoveUpdate : null
-                        ..onLongPressEnd =
-                            isConnected ? _onLongPressEnd : null;
-                    },
-                  ),
-                },
-                child: Transform.translate(
-                  offset: Offset(_dragOffset, 0),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      if (isRecording)
-                        _SlideToCancelHint(dragProgress: dragProgress),
-                      _MicButton(
-                        isRecording: isRecording,
-                        isConnected: isConnected,
-                        isAvailable: voiceInputAvailable,
-                        pulseAnimation: _pulseAnim,
+                const SizedBox(width: 8),
+                // Send button or mic button. Both resolve to the same tree slot —
+                // Flutter updates in-place, keeping the gesture recognizer alive.
+                if (_hasText && !isRecording)
+                  AnimatedOpacity(
+                    opacity: isConnected ? 1.0 : 0.5,
+                    duration: const Duration(milliseconds: 150),
+                    child: IconButton.filled(
+                      onPressed: (isConnected && _hasText) ? _sendText : null,
+                      icon: const Icon(Icons.send_rounded),
+                      style: IconButton.styleFrom(
+                        backgroundColor: cs.primary,
+                        foregroundColor: cs.onPrimary,
                       ),
-                    ],
+                    ),
+                  )
+                else
+                  // RawGestureDetector with a short 150ms hold duration instead of
+                  // Flutter's default ~500ms — makes recording feel instant.
+                  RawGestureDetector(
+                    gestures: {
+                      LongPressGestureRecognizer:
+                          GestureRecognizerFactoryWithHandlers<
+                            LongPressGestureRecognizer
+                          >(
+                            () => LongPressGestureRecognizer(
+                              duration: const Duration(milliseconds: 150),
+                            ),
+                            (instance) {
+                              instance
+                                ..onLongPressStart = isConnected
+                                    ? _onLongPressStart
+                                    : null
+                                ..onLongPressMoveUpdate = isConnected
+                                    ? _onLongPressMoveUpdate
+                                    : null
+                                ..onLongPressEnd = isConnected
+                                    ? _onLongPressEnd
+                                    : null;
+                            },
+                          ),
+                    },
+                    child: Transform.translate(
+                      offset: Offset(_dragOffset, 0),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          if (isRecording)
+                            _SlideToCancelHint(dragProgress: dragProgress),
+                          _MicButton(
+                            isRecording: isRecording,
+                            isConnected: isConnected,
+                            isAvailable: voiceInputAvailable,
+                            pulseAnimation: _pulseAnim,
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-              ),
+              ],
+            ),
           ],
         ),
       ),
@@ -393,6 +427,38 @@ class _MessageInputBarState extends ConsumerState<MessageInputBar>
 // ---------------------------------------------------------------------------
 // Named sub-widgets
 // ---------------------------------------------------------------------------
+
+/// The message the one being written replies to, over the box, with its way out.
+class _ReplyingTo extends StatelessWidget {
+  const _ReplyingTo({required this.quote, required this.onCancel});
+
+  final QuotedMessage? quote;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final quote = this.quote;
+    if (quote == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: MessageQuote(
+              quote: quote,
+              color: Theme.of(context).colorScheme.onSurface,
+            ),
+          ),
+          IconButton(
+            tooltip: AppStrings.cancelReply,
+            onPressed: onCancel,
+            icon: const Icon(Icons.close_rounded),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 /// Timer shown on the left while recording. Stays fixed; only the slide hint
 /// and mic button translate with the drag.
@@ -420,18 +486,17 @@ class _RecordingTimer extends StatelessWidget {
           builder: (_, _) => Container(
             width: 10 * pulseAnimation.value,
             height: 10 * pulseAnimation.value,
-            decoration:
-                BoxDecoration(color: cs.error, shape: BoxShape.circle),
+            decoration: BoxDecoration(color: cs.error, shape: BoxShape.circle),
           ),
         ),
         const SizedBox(width: 8),
         Text(
           '$m:$s',
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                fontFeatures: const [FontFeature.tabularFigures()],
-                color: cs.onSurface,
-                fontWeight: FontWeight.w600,
-              ),
+            fontFeatures: const [FontFeature.tabularFigures()],
+            color: cs.onSurface,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ],
     );
@@ -449,8 +514,7 @@ class _SlideToCancelHint extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final color =
-        Color.lerp(cs.onSurfaceVariant, cs.error, dragProgress)!;
+    final color = Color.lerp(cs.onSurfaceVariant, cs.error, dragProgress)!;
     final opacity = (1.0 - dragProgress * 0.5).clamp(0.5, 1.0);
 
     return Opacity(
@@ -461,10 +525,9 @@ class _SlideToCancelHint extends StatelessWidget {
           Icon(Icons.chevron_left_rounded, color: color, size: 20),
           Text(
             AppStrings.slideToCancelRecording,
-            style: Theme.of(context)
-                .textTheme
-                .bodyMedium
-                ?.copyWith(color: color),
+            style: Theme.of(
+              context,
+            ).textTheme.bodyMedium?.copyWith(color: color),
           ),
           const SizedBox(width: 8),
         ],

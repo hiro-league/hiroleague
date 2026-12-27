@@ -2,10 +2,12 @@
   // The message box, as WhatsApp has it: the emojis at its left, and one button at its right end, the microphone while
   // the box is empty and Send once there are words. The options that go with a message are the options panel's.
   import { tick } from 'svelte';
-  import { Mic, SendHorizontal } from '@lucide/svelte';
+  import { Mic, SendHorizontal, X } from '@lucide/svelte';
   import { resolve } from '$app/paths';
   import { Button } from '$kit/components/ui/button/index.js';
+  import { slide } from 'svelte/transition';
   import EmojiButton from '$lib/features/chat-channels/messages/EmojiButton.svelte';
+  import MessageQuote from '$lib/features/chat-channels/messages/MessageQuote.svelte';
   import VoiceRecordingBar from '$lib/features/chat-channels/messages/VoiceRecordingBar.svelte';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
   import { serverReadiness } from '$lib/runtime/server-readiness.svelte';
@@ -21,6 +23,22 @@
   async function focusDraftTextarea() {
     await tick();
     draftTextareaEl?.focus();
+  }
+
+  /** For the conversation above: Reply on a message goes on in the box. */
+  export function focusBox() {
+    void focusDraftTextarea();
+  }
+
+  /** Escape lets go of the message being replied to, from anywhere in the message box. */
+  function escapes(el: HTMLElement) {
+    const down = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !ctrl.replyingTo) return;
+      ctrl.cancelReply();
+      focusBox();
+    };
+    el.addEventListener('keydown', down);
+    return () => el.removeEventListener('keydown', down);
   }
 
   // Focus the draft box once a channel's messages are ready (not while loading/recording).
@@ -62,11 +80,29 @@
   const hasWords = $derived(ctrl.draftMessage.trim() !== '');
 </script>
 
-<div class="shrink-0 space-y-2 font-sans text-sm">
+<div class="shrink-0 space-y-2 font-sans text-sm" {@attach escapes}>
   {#if ctrl.micRefused}
     {@const refused = ctrl.micRefused}
     {#snippet setUp()}<Button size="sm" variant="outline" href={resolve('/set-up-device')}>Set up this device</Button>{/snippet}
     <Notice tone="warning" message={refused.message} actions={refused.setUp ? setUp : undefined} />
+  {/if}
+  {#if ctrl.replyingTo}
+    <div class="flex items-center gap-1" role="group" aria-label="Replying to" transition:slide={{ duration: 120 }}>
+      <MessageQuote quote={ctrl.replyingTo} person="You" class="flex-1" />
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        class="shrink-0 rounded-full"
+        aria-label="Cancel the reply"
+        title="Cancel the reply"
+        onclick={() => {
+          ctrl.cancelReply();
+          focusBox();
+        }}
+      >
+        <X />
+      </Button>
+    </div>
   {/if}
   <!-- The message box keeps its place and size while a voice message is recorded over it. -->
   <div class="relative">

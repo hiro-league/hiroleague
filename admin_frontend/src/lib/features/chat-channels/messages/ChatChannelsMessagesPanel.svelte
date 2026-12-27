@@ -9,6 +9,7 @@
   import HiroWarnings from '$lib/features/problems/HiroWarnings.svelte';
   import { can } from '$kit/state/pages';
   import { who } from '$kit/state/who.svelte';
+  import { quotedBy } from '$lib/features/chat-channels/messages/message-quote';
   import { agentMetadataByReplyId } from '$lib/features/chat-channels/messages/agent-message-meta';
   import type { ChatHistoryMessage } from '$lib/api/chat-channels';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
@@ -79,7 +80,9 @@
     const countIncreased = !channelChanged && messages.length > previousMessageCount;
     const typingStarted = agentTyping && !previousAgentTyping;
     const firstLoad = messages.length > 0 && (channelChanged || previousMessageCount === 0);
-    const shouldStickToBottom = firstLoad || isPinnedToBottom;
+    // One just sent here is gone to, though a reply is often written from further up, beside what it answers
+    const justSent = countIncreased && (messages.at(-1)?.message_pk ?? 0) < 0;
+    const shouldStickToBottom = firstLoad || isPinnedToBottom || justSent;
 
     previousSelectedChannelId = ctrl.selectedChannelId;
     previousMessageCount = messages.length;
@@ -124,6 +127,53 @@
     m.sender_type === 'user'
       ? { name: ctrl.selectedPersonName || 'Someone', src: ctrl.selectedPersonPhoto }
       : { name: 'Hiro', src: ctrl.messagesHeaderPhotoSrc };
+
+  // Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3). Replying
+  // and giving an emoji go with it.
+  const canWrite = $derived(!!ctrl.selectedChannelId && !!who.me?.owner && !ctrl.someoneElses);
+  const personName = $derived(ctrl.someoneElses ? ctrl.selectedPersonName || 'Someone' : 'You');
+
+  let composer = $state<ReturnType<typeof ChatMessageComposer> | null>(null);
+  /** The message whose actions a press on a touch screen shows. */
+  let touched = $state<string | null>(null);
+  /** The message just reached from a reply to it, marked for a moment. */
+  let found = $state<string | null>(null);
+  let foundTimer: ReturnType<typeof setTimeout> | undefined;
+  const FOUND_MS = 1800;
+
+  const shownIds = $derived(new Set(messages.map((m) => m.id)));
+
+  function reply(message: ChatHistoryMessage) {
+    touched = null;
+    ctrl.replyTo(message);
+    composer?.focusBox();
+  }
+
+  function giveEmoji(message: ChatHistoryMessage, emoji: string) {
+    touched = null;
+    ctrl.pressEmoji(message, emoji);
+  }
+
+  function goTo(id: string) {
+    const box = messagesScroller;
+    const row = box?.querySelector<HTMLElement>(`[data-message="${CSS.escape(id)}"]`);
+    if (!box || !row) return;
+    // The box alone scrolls, never the page around it
+    const from = row.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    box.scrollTo({ top: box.scrollTop + from - Math.max(24, (box.clientHeight - row.clientHeight) / 2), behavior: 'smooth' });
+    found = id;
+    clearTimeout(foundTimer);
+    foundTimer = setTimeout(() => (found = null), FOUND_MS);
+  }
+
+  /** A press beside the message whose actions show puts them away. */
+  function pressedElsewhere(el: HTMLElement) {
+    const down = (e: PointerEvent) => {
+      if (touched && !(e.target as Element).closest(`[data-message="${CSS.escape(touched)}"]`)) touched = null;
+    };
+    el.addEventListener('pointerdown', down);
+    return () => el.removeEventListener('pointerdown', down);
+  }
 
   const inboundAgentMetaByReplyId = $derived.by(() => agentMetadataByReplyId(messages));
 </script>
@@ -183,9 +233,12 @@
               bind:this={messagesScroller}
               class={cn('h-full min-h-0 min-w-0 overflow-y-auto', !dense && 'sm:px-1')}
               onscroll={handleMessagesScroll}
+              {@attach pressedElsewhere}
             >
-              <div class="grid gap-3">
+              <!-- The room at the top is for the first message's actions -->
+              <div class={cn('grid gap-3', canWrite && 'pt-6')}>
                 {#each messages as message, i (message.id)}
+                  {@const quote = quotedBy(message)}
                   <ChatMessageBubble
                     {message}
                     {messages}
@@ -199,6 +252,14 @@
                     showAgentTokensUi={ctrl.showAgentTokensUi}
                     showAgentToolsUi={ctrl.showAgentToolsUi}
                     showFeelingsUi={ctrl.showFeelingsUi}
+                    person={personName}
+                    emojis={ctrl.emojisOf(message)}
+                    onreply={canWrite ? () => reply(message) : undefined}
+                    onemoji={canWrite ? (emoji) => giveEmoji(message, emoji) : undefined}
+                    actionsShown={touched === message.id}
+                    ontouch={canWrite ? () => (touched = touched === message.id ? null : message.id) : undefined}
+                    onquote={quote && shownIds.has(quote.id) ? () => goTo(quote.id) : undefined}
+                    found={found === message.id}
                   />
                 {/each}
                 {#if agentTyping}
@@ -211,22 +272,23 @@
                 {/if}
               </div>
             </div>
-            {#if hasUnreadMessages}
+            {#if !isPinnedToBottom}
               <Button
-                size="sm"
+                size={hasUnreadMessages ? 'sm' : 'icon'}
                 variant="secondary"
-                class="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 shadow-lg"
+                class="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full border shadow-lg"
+                aria-label={hasUnreadMessages ? undefined : 'Go to the last message'}
+                title={hasUnreadMessages ? undefined : 'Go to the last message'}
                 onclick={() => void scrollMessagesToBottom('smooth')}
               >
-                <ArrowDown size={14} /> New unread Messages
+                <ArrowDown size={16} />{#if hasUnreadMessages}New unread Messages{/if}
               </Button>
             {/if}
           </div>
         {/if}
       </div>
-      <!-- Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3) -->
-      {#if ctrl.selectedChannelId && channels.length > 0 && !channelsError && who.me?.owner && !ctrl.someoneElses}
-        <ChatMessageComposer {ctrl} />
+      {#if canWrite}
+        <ChatMessageComposer {ctrl} bind:this={composer} />
       {/if}
     {/if}
   </div>

@@ -17,6 +17,8 @@ export type VoiceProfileFields = {
   voice: string;
   voice_label: string;
   style: string;
+  /** All the voice is told before the words, with places for {style}, {feeling} and {action}. */
+  prompt: string;
   /** USD a day; past it the profile's clips are refused until midnight. null = no limit. */
   max_cost_day: number | null;
 };
@@ -50,6 +52,8 @@ export type VoiceCatalog = {
   tag_groups: Record<string, string[]>;
   max_chars: number;
   design_languages: string[];
+  /** The prompt a profile starts with. */
+  prompt: string;
 };
 
 export type VoiceVoices = { voices: GeminiVoice[]; total: number; languages: { code: string; count: number }[] };

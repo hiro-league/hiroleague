@@ -140,6 +140,8 @@ const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   // Who Hiro is, on the Hiro tab: the profile it chats with and the voice it speaks with
   { prefix: 'llm.chat_profile', tab: 'hiro' },
   { prefix: 'voice.hiro_profile', tab: 'hiro' },
+  { prefix: 'voice.replies_with', tab: 'hiro' },
+  { prefix: 'voice.emoji', tab: 'hiro' },
   { prefix: 'media', tab: 'models' },
   // A part that fails restarts: the General tab's Channels card.
   { prefix: 'channels', tab: 'models' },

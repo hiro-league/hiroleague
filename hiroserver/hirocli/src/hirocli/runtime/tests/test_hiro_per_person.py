@@ -47,7 +47,9 @@ from hirocli.runtime.problems import Problem
 from hirocli.runtime.request_methods import (
     DEVICE_RIGHTS,
     handle_channels_list,
+    handle_messages_emojis,
     handle_messages_history,
+    handle_messages_react,
     handle_problems_list,
 )
 from hirocli.runtime.running_work import RunningWork
@@ -311,6 +313,11 @@ def test_another_persons_history_answers_as_not_found(family: SimpleNamespace) -
     with pytest.raises(RequestRefused) as refused:
         asyncio.run(handle_messages_history({"channel_id": owners_general.id}, ctx))
     assert refused.value.code == "not_found"
+    for method, ask in (("messages.emojis", handle_messages_emojis), ("messages.react", handle_messages_react)):
+        with pytest.raises(RequestRefused) as refused:
+            asyncio.run(ask({"channel_id": owners_general.id, "message_id": "m-1", "emoji": "❤️"},
+                            _device_request(family.path, "dev-mona", method)))
+        assert refused.value.code == "not_found"
 
 
 def test_a_device_whose_person_lacks_the_right_is_refused(family: SimpleNamespace) -> None:
@@ -455,7 +462,7 @@ def test_every_reply_frame_names_its_conversation(family: SimpleNamespace) -> No
     frames = [
         _build_reply_envelope(inbound, "hello", "r1"),
         _build_voiced_envelope(inbound=inbound, reply_id="r1", audio_b64="", media_type="audio/ogg", duration_ms=0,
-                               attachment_data={}),
+                               pieces=[], attachment_data={}),
         EnvelopeFactory.transcript_event(inbound, "hi"),
         EnvelopeFactory.user_message_mirror(inbound),
     ]

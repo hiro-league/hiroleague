@@ -89,6 +89,7 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/characters", "assistant.characters"),
     # Conversations. Writing to Hiro is talking to it: the turn is the signed-in person's, in their own conversation
     R("/api/chat-channels/{channel_id}/messages/send", "assistant", action="talk"),
+    R("/api/chat-channels/{channel_id}/messages/by-external/{external_message_id}/emoji", "assistant", action="talk"),
     R("/api/chat-channels/{channel_id}/messages", "conversations", methods=GET),
     R("/api/chat-channels", "conversations", "memories", "logs.runs", methods=GET),
     R("/api/chat-channels", "conversations"),

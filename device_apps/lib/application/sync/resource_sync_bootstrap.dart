@@ -219,6 +219,8 @@ MessageHistorySync _buildSync(Object? ref, GatewayRequestClient client) {
     attachmentsDao: db.messageAttachmentsDao,
     requestHistory: (params) =>
         client.request('messages.history', params: params),
+    requestEmojis: (params) =>
+        client.request('messages.emojis', params: params),
   );
 }
 

@@ -2,15 +2,20 @@
 // and selecting its words (or letting go of a selection) is no press.
 const OWN_PRESS = 'a, button, input, summary, [role="button"]';
 
-export function pressMessage(onpress: () => void) {
+/** `onpress` is told whether it was a finger's: a touch screen has no hover to show a message's actions with. */
+export function pressMessage(onpress: (touch: boolean) => void) {
   return (el: HTMLElement) => {
     let selecting = false;
+    let touch = false;
     const hasSelection = () => !!window.getSelection()?.toString();
     // Read before the browser drops the selection
-    const down = () => (selecting = hasSelection());
+    const down = (e: PointerEvent) => {
+      selecting = hasSelection();
+      touch = e.pointerType === 'touch';
+    };
     const click = (e: MouseEvent) => {
       if (selecting || hasSelection() || (e.target as Element).closest(OWN_PRESS)) return;
-      onpress();
+      onpress(touch);
     };
     el.addEventListener('pointerdown', down);
     el.addEventListener('click', click);

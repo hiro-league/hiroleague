@@ -27,7 +27,8 @@
       "thread_id": "t-1",
       "reply_text": "Sorry, I couldn't understand the audio. Please try again.",
       "reply_id": "reply-<uuid>",
-      "request_voice_reply": false
+      "request_voice_reply": false,
+      "voice_alone": false
     }
   },
   {

@@ -2,8 +2,6 @@ export const PREF_KEYS = {
   sidebarCollapsed: 'hiro.admin.sidebar.collapsed',
   serverActiveTab: 'hiro.admin.server.activeTab',
   chatChannelsActiveTab: 'hiro.admin.chatChannels.activeTab',
-  /** "Ask for voice reply" checkbox on Messages tab (local UX preference). */
-  chatChannelsVoiceReply: 'hiro.admin.chatChannels.voiceReply',
   /** Show agent token/cost stats on Messages bubbles (default on). */
   chatChannelsShowAgentTelemetry: 'hiro.admin.chatChannels.showAgentTelemetry',
   /** Show what Hiro felt and did on Messages bubbles (default on). */

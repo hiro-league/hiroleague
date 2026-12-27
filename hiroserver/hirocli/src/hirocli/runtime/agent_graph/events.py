@@ -26,6 +26,8 @@ GRAPH_TOOL_COMPLETED = "graph.tool.completed"
 GRAPH_MEMORY_RETRIEVED = "graph.memory.retrieved"
 GRAPH_MEMORY_STORED = "graph.memory.stored"
 GRAPH_REPLY_COMPLETED = "graph.reply.completed"
+# Hiro answered with an emoji on the person's message, and no words
+GRAPH_EMOJI_ONLY = "graph.reply.emoji_only"
 GRAPH_TTS_COMPLETED = "graph.tts.completed"
 GRAPH_RUN_COMPLETED = "graph.run.completed"
 GRAPH_RUN_FAILED = "graph.run.failed"
@@ -117,9 +119,20 @@ class ReplyCompletedPayload(TypedDict, total=False):
     reply_text: str
     reply_id: str
     request_voice_reply: bool
+    voice_alone: bool
+    # The emoji Hiro puts on the person's message, and the few words of an earlier message he quotes; "" for none
+    emoji: str
+    quote: str
     # Present only when chat.cite_sources is on and the turn used knowledge. Compact
     # source dicts (ref/title/heading_path/source_uri/document_id/score); persisted on the reply.
     knowledge_sources: list[dict[str, Any]]
+
+
+class EmojiOnlyPayload(TypedDict):
+    inbound_id: str
+    chat_channel_id: int
+    thread_id: str
+    emoji: str
 
 
 class TtsCompletedPayload(TypedDict, total=False):
@@ -130,6 +143,7 @@ class TtsCompletedPayload(TypedDict, total=False):
     media_type: str
     size: int
     duration_ms: int | None
+    pieces: list[dict[str, Any]]
     audio_b64: str
     provider: str
     model: str
@@ -145,6 +159,7 @@ class RunCompletedPayload(TypedDict, total=False):
     inbound_id: str
     chat_channel_id: int
     reply_id: str
+    emoji: str  # only when the answer was an emoji alone (``reply_id`` is then "")
 
 
 class RunFailedPayload(TypedDict, total=False):

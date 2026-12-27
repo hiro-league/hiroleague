@@ -17,9 +17,12 @@ import contextlib
 import time
 from pathlib import Path
 from collections.abc import Mapping
+from functools import partial
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from hiro_channel_sdk.constants import (
+    AUDIO_WORDS_BESIDE,
+    CONTENT_TYPE_AUDIO,
     CONTENT_TYPE_TEXT,
     EVENT_TYPE_MESSAGE_VOICED,
     GATEWAY_MAX_MESSAGE_BYTES,
@@ -48,6 +51,7 @@ from hiro_commons.llm_usage import (
 )
 from hiro_commons.log import Logger
 from .agent_graph import (
+    GRAPH_EMOJI_ONLY,
     GRAPH_ERROR,
     GRAPH_INGEST_COMPLETED,
     GRAPH_LLM_TRYING_AGAIN,
@@ -63,12 +67,18 @@ from .agent_graph import (
     GRAPH_TTS_COMPLETED,
     GRAPH_VISION_COMPLETED,
 )
+from ..domain import message_marks, reply_delivery
 from ..domain.expression import EXPRESSION_KEY, NOT_SHOWN_KEY, REACTION_KEY, WHY_LATE, why_not
+from ..services import fakes
+from ..services.voice.spoken import link_lines
 from .comm_log import LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_peer_label
+from .emojis import HirosEmoji
 from .envelope_factory import EnvelopeFactory
 
 if TYPE_CHECKING:
     from .server_context import ServerContext
+    from .agent_graph.felt import FeltReplies
+    from .speak import Spoken
 
 log = Logger.get("GRAPH_SUB")
 
@@ -122,6 +132,8 @@ class GraphEventSubscriber:
     ) -> None:
         self._ctx = ctx
         self._emit = emit_outbound
+        # Hiro's emoji on the message he answers, with its own moment
+        self.emoji = HirosEmoji(ctx)
         # Per-inbound state shared across events from the same graph run
         # (e.g. reply_id needed by the voiced subscriber when tts.completed
         # fires after reply.completed). Cleared when the graph finishes.
@@ -145,6 +157,7 @@ class GraphEventSubscriber:
             GRAPH_TOOL_COMPLETED: [self._persist_tool_completed],
             GRAPH_VISION_COMPLETED: [self._persist_picture],
             GRAPH_REPLY_COMPLETED: [self._say_reply],
+            GRAPH_EMOJI_ONLY: [self._put_emoji_alone],
             GRAPH_REACTION_COMPLETED: [self._keep_reaction],
             GRAPH_TTS_COMPLETED: [self._emit_voiced],
             GRAPH_RUN_COMPLETED: [self._persist_run_completed],
@@ -178,8 +191,13 @@ class GraphEventSubscriber:
         tools = agent.get("tools") if isinstance(agent, dict) else None
         return [dict(t) for t in tools if isinstance(t, dict)] if isinstance(tools, list) else []
 
-    def end_run(self, inbound_id: str) -> None:
-        """Drop per-run state once the graph finishes (success or failure)."""
+    async def end_run(self, inbound_id: str) -> None:
+        """Drop per-run state once the graph finishes (success or failure). A reply whose words still wait for a voice
+        that never came (the turn was cut off) goes as its words first."""
+        try:
+            await self.let_words_go(inbound_id)
+        except Exception:  # the turn ends all the same; the outbox sends the words at the end of their wait
+            log.error("❌ Reply's words not let go — they go later, with the outbox", msg_id=inbound_id, exc_info=True)
         self._run_state.pop(inbound_id, None)
 
     async def dispatch(
@@ -445,6 +463,8 @@ class GraphEventSubscriber:
         """Add supported TTS cost to the same per-run estimate as LLM cost."""
         run = self._run_state.setdefault(inbound_id, {})
         provider = str(payload.get("provider") or "")
+        if provider == fakes.PROVIDER:
+            return  # a test environment's stand-in: nothing was paid
         model_id = str(payload.get("model") or "")
         usage_metadata = payload.get("usage_metadata")
         if not isinstance(usage_metadata, dict):
@@ -614,7 +634,58 @@ class GraphEventSubscriber:
 
         await patch_message_metadata(self._ctx.workspace_path, msg_pk, patch)
 
+    def _felt(self) -> FeltReplies | None:
+        """Where the voice step reads what Hiro feels in a turn; None before the agent runs."""
+        agent = getattr(self._ctx, "agent_manager", None)
+        return agent.felt if agent is not None else None
+
+    async def _put_emoji_alone(
+        self,
+        inbound: UnifiedMessage,
+        payload: dict[str, Any],
+        emit: EmitOutbound,
+    ) -> None:
+        """An answer that is an emoji alone. The turn's end, which follows, marks the message as answered."""
+        inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
+        row_id = self._run_state.get(inbound_id, {}).get("inbound_msg_pk")
+        await self.emoji.alone(inbound, row_id, str(payload.get("emoji") or ""))
+
     async def _say_reply(
+        self,
+        inbound: UnifiedMessage,
+        payload: dict[str, Any],
+        emit: EmitOutbound,
+    ) -> None:
+        """Hiro's reply and, beside it, his emoji on the message it answers."""
+        emoji = str(payload.get("emoji") or "")
+        if not emoji:
+            await self._say_words(inbound, payload, emit)
+            return
+        inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
+        await self.emoji.beside(inbound, self._run_state.get(inbound_id, {}).get("inbound_msg_pk"), emoji,
+                                spoken=bool(payload.get("request_voice_reply")),
+                                say=partial(self._say_words, inbound, payload, emit))
+
+    async def _quoted(self, chat_channel_id: int, inbound: UnifiedMessage, quote: str) -> dict[str, str] | None:
+        """The earlier message Hiro quotes in this reply, by the few words of it he gave; None for none, and when it
+        can't be told which: the reply goes without a quote."""
+        if not quote or not chat_channel_id:
+            return None
+        try:
+            found = await asyncio.to_thread(message_marks.quoted, self._ctx.workspace_path, chat_channel_id,
+                                            inbound.routing.id, quote)
+        except Exception:
+            log.error("❌ The message a reply quotes couldn't be looked for — it goes without its quote",
+                      msg_id=inbound.routing.id, exc_info=True)
+            return None
+        if found is None:
+            log.info("A reply's quote names no earlier message, or several — it goes without it",
+                     msg_id=inbound.routing.id, chars=len(quote))
+            return None
+        quoted = message_marks.quote_of(found.message_id, found.by, found.words)
+        return {**quoted, "sent_as": found.sent_as} if found.sent_as else quoted
+
+    async def _say_words(
         self,
         inbound: UnifiedMessage,
         payload: dict[str, Any],
@@ -632,6 +703,8 @@ class GraphEventSubscriber:
         inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
         agent = self._agent_meta(inbound_id)
         agent["reply_id"] = reply_id
+        # Whether a voice is to come with it: the page shows one being made only then
+        agent["speaks"] = bool(payload.get("request_voice_reply"))
         # Knowledge citations (only present when chat.cite_sources is on) ride alongside
         # the agent snapshot so a source-list UI can render them; the [n] in the text maps to ref.
         # The reply names its message (the one way adds ``in_reply_to``): messages that arrive while Hiro answers are
@@ -646,7 +719,15 @@ class GraphEventSubscriber:
                                                conversation_id=chat_channel_id or None, answers=inbound,
                                                details=details, expression=expression,
                                                by_character=bool(payload.get("written")),
-                                               answers_text=str(payload.get("user_text") or "")), emit)
+                                               answers_text=str(payload.get("user_text") or ""),
+                                               reply_to=await self._quoted(chat_channel_id, inbound,
+                                                                           str(payload.get("quote") or "")),
+                                               voice_alone=bool(payload.get("voice_alone"))), emit)
+        self._feeling_to_the_voice(reply_id, spoken)
+        if spoken.held is not None:
+            self._run_state.setdefault(inbound_id, {})["words_held"] = spoken.held
+            log.info(f"{LOG_OUT} reply waits for its voice — {comm_peer_label(inbound, self._ctx)}",
+                     **comm_extras(inbound, in_reply_to=inbound.routing.id))
         log.info(f"{LOG_OUT} reply — {comm_peer_label(inbound, self._ctx)}",
                  **comm_extras(inbound, in_reply_to=inbound.routing.id))
         if spoken.row_id is None:
@@ -654,6 +735,33 @@ class GraphEventSubscriber:
         # tts subscriber needs reply_pk to attach audio later.
         self._run_state.setdefault(inbound_id, {})["reply_pk"] = spoken.row_id
         await self._patch_agent_metadata(inbound_id)
+
+    def _feeling_to_the_voice(self, reply_id: str, spoken: Spoken) -> None:
+        """What the reply expresses, to the voice step that says it: now, or once a decision model picked it."""
+        felt = self._felt()
+        if felt is None:
+            return
+        if spoken.feeling is None:
+            felt.give(reply_id, spoken.expression)
+            return
+        # A pick that failed leaves the reply with none, and the voice stops waiting for it
+        spoken.feeling.add_done_callback(lambda _done: felt.give(reply_id, spoken.expression))
+
+    async def let_words_go(self, inbound_id: str, voice: ContentItem | None = None) -> None:
+        """A reply whose words waited for its voice goes, once: with ``voice`` in their place, or as its words when
+        there is none (no voice could be made, or the turn ended first)."""
+        held = self._run_state.get(inbound_id, {}).pop("words_held", None)
+        if held is None:
+            return
+        if voice is not None:
+            held = held.model_copy(update={"content": [*held.content, voice]})
+        else:
+            log.info(f"{LOG_OUT} no voice for the reply — its words go · {comm_peer_label(held, self._ctx)}",
+                     **comm_extras(held))
+        row_id = self._run_state.get(inbound_id, {}).get("reply_pk")
+        if isinstance(row_id, int):
+            await asyncio.to_thread(reply_delivery.go_now, self._ctx.workspace_path, row_id, held.routing.channel)
+        await self._emit(held)
 
     async def _persist_run_completed(
         self,
@@ -663,6 +771,7 @@ class GraphEventSubscriber:
     ) -> None:
         """Mark the aggregate graph run complete after the finalizer node."""
         inbound_id = str(payload.get("inbound_id") or inbound.routing.id)
+        await self.let_words_go(inbound_id)  # still held: no voice came for them
         agent = self._agent_meta(inbound_id)
         agent["status"] = "completed"
         agent["current_step"] = None
@@ -756,7 +865,17 @@ class GraphEventSubscriber:
                 duration_ms=duration_ms,
                 model=str(payload.get("model") or ""),
                 voice=str(payload.get("voice") or ""),
+                pieces=payload.get("pieces") or [],
             )
+
+        words_held = run.get("words_held")
+        if words_held is not None:
+            # The voice goes in the words' place, as the reply itself: its channel answers what came of it
+            await self.let_words_go(inbound_id, ContentItem(
+                content_type=CONTENT_TYPE_AUDIO, body=audio_b64,
+                metadata={"mime_type": media_type, "duration_ms": duration_ms,
+                          AUDIO_WORDS_BESIDE: link_lines(words_held.content[0].body)}))
+            return
 
         inline_audio = audio_inside_frame(inbound.routing.channel, audio_b64)
         if not inline_audio:
@@ -771,6 +890,7 @@ class GraphEventSubscriber:
             audio_b64=inline_audio,
             media_type=media_type,
             duration_ms=duration_ms,
+            pieces=payload.get("pieces") or [],
             attachment_data=attachment_data,
         )
         await emit(voiced)
@@ -816,6 +936,7 @@ class GraphEventSubscriber:
         duration_ms: Any,
         model: str,
         voice: str,
+        pieces: list[dict[str, Any]],
     ) -> dict[str, Any]:
         try:
             # Ground B: the audio's decode, file write and row went on the core's loop, holding every chat while the
@@ -832,6 +953,7 @@ class GraphEventSubscriber:
                 duration_ms=duration_ms,
                 model=model,
                 voice=voice,
+                pieces=pieces,
             )
         except Exception as exc:
             log.error(
@@ -854,6 +976,7 @@ def _write_voice_attachment(
     duration_ms: Any,
     model: str,
     voice: str,
+    pieces: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """The voice reply's audio file and its attachment row (blocking: run it off the loop)."""
     from ..domain.blob_store import DEFAULT_CHUNK_SIZE, blob_id_for_file, chunk_count_for_size
@@ -883,6 +1006,7 @@ def _write_voice_attachment(
             "reply_to_message_id": inbound_id,
             "model": model,
             "voice": voice,
+            "pieces": pieces,
         },
     )
     return {
@@ -904,8 +1028,12 @@ def _build_reply_envelope(
     body: str,
     reply_id: str,
     expression: Mapping[str, Any] | None = None,
+    reply_to: Mapping[str, Any] | None = None,
 ) -> UnifiedMessage:
     meta = dict(inbound.routing.metadata or {})
+    meta.pop(message_marks.REPLY_TO_KEY, None)  # what the person's message quoted; the reply has its own
+    if reply_to:
+        meta[message_marks.REPLY_TO_KEY] = dict(reply_to)
     if expression:  # the feeling the reply carries (Hiro Row 1 - Body)
         meta[EXPRESSION_KEY] = dict(expression)
     meta[METADATA_LOG_REPLY_TO_MSG_ID] = inbound.routing.id
@@ -947,9 +1075,11 @@ def _build_voiced_envelope(
     audio_b64: str,
     media_type: str,
     duration_ms: Any,
+    pieces: list[dict[str, Any]],
     attachment_data: dict[str, Any],
 ) -> UnifiedMessage:
     meta = dict(inbound.routing.metadata or {})
+    meta.pop(message_marks.REPLY_TO_KEY, None)  # the person's message's own
     meta[METADATA_LOG_REPLY_TO_MSG_ID] = inbound.routing.id
     if inbound.routing.sender_id:
         meta[REPLY_TO_PEER_KEY] = inbound.routing.sender_id
@@ -973,6 +1103,7 @@ def _build_voiced_envelope(
                 **({"audio": audio_b64} if audio_b64 else {}),
                 "mime_type": media_type,
                 "duration_ms": duration_ms,
+                "pieces": pieces,
                 **attachment_data,
             },
         ),

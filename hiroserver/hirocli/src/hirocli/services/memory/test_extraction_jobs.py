@@ -165,6 +165,16 @@ def test_a_message_still_waiting_for_its_reply_is_left_for_the_next_run() -> Non
     assert [r["external_id"] for r in to_read([_row("own", "agent")], quiet=True)] == ["own"]
 
 
+def test_a_message_answered_with_an_emoji_alone_is_read_as_a_whole_exchange_and_the_emoji_is_no_ones_words() -> None:
+    answered = {**_row("u2", "user"), "metadata": {"agent": {"status": "completed"}, "emojis": {"hiro": "😂"}}}
+    rows = [_row("u1", "user"), _row("a1", "agent", "u1"), answered]
+    read = to_read(rows, quiet=False)
+    assert [r["external_id"] for r in read] == ["u1", "a1", "u2"] and "😂" not in str(read[-1]["body"])
+    # While its turn runs, the emoji may go before the words: its reply is waited for
+    answered["metadata"]["agent"]["status"] = "running"
+    assert [r["external_id"] for r in to_read(rows, quiet=False)] == ["u1", "a1"]
+
+
 # -- a turn sets the job -------------------------------------------------------------------------------------------------
 
 

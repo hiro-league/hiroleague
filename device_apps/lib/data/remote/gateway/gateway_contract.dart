@@ -41,6 +41,7 @@ abstract final class EventWire {
   static const messageTranscribed = 'message.transcribed';
   static const messageVoiced = 'message.voiced';
   static const messageContentAdded = 'message.content_added';
+  static const messageEmojis = 'message.emojis';
   static const resourceChanged = 'resource.changed';
 }
 
@@ -82,8 +83,8 @@ abstract final class GatewayPairingWire {
 
 abstract final class MetadataWire {
   static const chatChannelId = 'chat_channel_id';
+  static const replyTo = 'reply_to';
   static const deviceName = 'device_name';
   static const senderDeviceId = 'sender_device_id';
   static const friendlyName = 'friendly_name';
-  static const requestVoiceReply = 'request_voice_reply';
 }

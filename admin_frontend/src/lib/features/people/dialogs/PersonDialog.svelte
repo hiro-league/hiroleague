@@ -6,7 +6,9 @@
   import FileButton from '$kit/ui/file-button.svelte';
   import { Input } from '$kit/components/ui/input/index.js';
   import CheckboxField from '$kit/ui/checkbox-field.svelte';
+  import PickSelect from '$kit/ui/pick-select.svelte';
   import { Trash2 } from '@lucide/svelte';
+  import { personReplyOptions, type ReplyWay } from '$lib/format/reply-ways';
   import type { PeopleController } from '../state/people-controller.svelte';
   import type { PersonChats } from '../state/person-chats.svelte';
 
@@ -80,6 +82,18 @@
             }}
           />
         {/if}
+        <Field label="Hiro replies with" for="{uid}-replies">
+          <PickSelect
+            id="{uid}-replies"
+            class="h-9 w-full"
+            value={ctrl.form.replies_with}
+            options={personReplyOptions()}
+            disabled={ctrl.busy}
+            onchange={(way) => {
+              if (ctrl.form) ctrl.form.replies_with = way as ReplyWay | '';
+            }}
+          />
+        </Field>
         {#if ctrl.editing && chats.of(ctrl.editing).length > 0}
           <Field label="Chat with Hiro">
             <Button variant="destructive" class="w-fit!" disabled={ctrl.busy} onclick={() => (chats.asked = ctrl.editing)}>

@@ -97,7 +97,9 @@ def test_send_to_someone_else_is_only_sent(workspace: Path) -> None:
     channels, agent = FakeChannels(), FakeAgent()
     result = asyncio.run(handle_whatsapp_send({"to": "201112223334", "text": "Dinner's ready"}, _ctx(workspace, channels, agent)))
     assert result == {"sent": True}
-    assert channels.calls == [("whatsapp", "send", {"to": "201112223334", "text": "Dinner's ready"})]
+    [(channel, name, params)] = channels.calls
+    assert params.pop("message_id")
+    assert (channel, name, params) == ("whatsapp", "send", {"to": "201112223334", "text": "Dinner's ready"})
     assert agent.added == []
     assert _bodies(workspace) == []
 

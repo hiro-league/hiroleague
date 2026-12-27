@@ -231,7 +231,7 @@ class FakeSubscriber:
 
     def begin_run(self, inbound: Any, inbound_pk: int | None) -> None: ...
 
-    def end_run(self, inbound_id: str) -> None: ...
+    async def end_run(self, inbound_id: str) -> None: ...
 
     def tools_of(self, inbound_id: str) -> list[dict[str, Any]]:
         return []
@@ -461,7 +461,7 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     time_limit_s = 3.0
     mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=time_limit_s)
     asks_voice = _inbound("hi")
-    asks_voice.routing.metadata["request_voice_reply"] = True
+    mgr._current_preferences().voice.replies_with = "voice"
 
     started = asyncio.get_running_loop().time()
     await mgr._handle_inner(asks_voice, inbound_pk=None)
@@ -633,7 +633,9 @@ class EchoingModel(ScriptedChatModel):
     conversation)."""
 
     async def _agenerate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
+        # The person's words alone: the message holds the reply's form too, and an echo of that would be read as one
         asked = next(str(m.content) for m in reversed(messages) if isinstance(m, HumanMessage))
+        asked = asked.split("## Last User Message\n\n")[-1].split("\n\n## ")[0]
         if "slow" in asked:
             await asyncio.sleep(3)
         return ChatResult(generations=[ChatGeneration(message=ai_text(f"re: {asked}"))])

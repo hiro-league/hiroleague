@@ -203,11 +203,18 @@ async def save_providers(body: ProvidersIn, request: Request) -> Any:
     return asdict(result)
 
 
+class VoiceOut(BaseModel):
+    value: str
+    label: str
+
+
 class ModelsOut(BaseModel):
     chat: str | None
     memory: str | None
     listen: str | None
     memory_locked: bool
+    voice: str | None
+    voices: list[VoiceOut]
 
 
 @setup_router.get("/setup/models", response_model=ModelsOut)
@@ -220,6 +227,7 @@ class ModelsIn(BaseModel):
     chat: str
     memory: str | None = None
     listen: str | None = None
+    voice: str | None = None
 
 
 class ModelsSavedOut(BaseModel):
@@ -231,6 +239,7 @@ async def save_models(body: ModelsIn, request: Request) -> Any:
     try:
         result = await run_in_threadpool(
             partial(SetupModelsSaveTool().execute, chat=body.chat, memory=body.memory, listen=body.listen,
+                    voice=body.voice,
                     workspace=request.app.state.ctx.workspace_name)
         )
     except ModelsError as exc:  # its words are for people

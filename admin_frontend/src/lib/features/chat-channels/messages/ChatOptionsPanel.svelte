@@ -1,7 +1,7 @@
 <script lang="ts">
   // Everything about the chat that isn't the chat, in one panel that is hidden until its button is pressed: what goes
   // with your messages, how the conversation is shown and heard, and (the dev admin only) the test replies.
-  // Built from: the kit's Subtabs, PanelSection, PanelRow and HelpTip, shadcn's Button, Switch and Toggle Group.
+  // Built from: the kit's Subtabs, PanelSection, PanelRow, PickSelect, Feedback and HelpTip, shadcn's Button, Switch and Toggle Group.
   import { CircleAlert } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { Switch } from '$kit/components/ui/switch/index.js';
@@ -9,14 +9,18 @@
   import * as Tooltip from '$kit/components/ui/tooltip/index.js';
   import { Resource } from '$kit/state/resource.svelte';
   import { who } from '$kit/state/who.svelte';
+  import Feedback from '$kit/ui/feedback.svelte';
   import HelpTip from '$kit/ui/help-tip.svelte';
   import PanelRow from '$kit/ui/panel-row.svelte';
   import PanelSection from '$kit/ui/panel-section.svelte';
+  import PickSelect from '$kit/ui/pick-select.svelte';
   import Subtabs from '$kit/ui/subtabs.svelte';
   import { alwaysOnLabels, getHiroTools } from '$lib/api/preferences';
   import FaceSwitches from '$lib/features/chat-channels/face/FaceSwitches.svelte';
   import PlaybackSpeedButton from '$lib/features/chat-channels/messages/PlaybackSpeedButton.svelte';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
+  import { VoiceOptions } from '$lib/features/chat-channels/state/voice-options.svelte';
+  import { EMOJI_WAY_OPTIONS, personReplyOptions } from '$lib/format/reply-ways';
   import { cn } from '$lib/utils';
 
   type Props = {
@@ -29,6 +33,10 @@
   // The tools that stay on with agent tools off, named beside the switch (read when the panel opens)
   const hiroTools = new Resource(() => getHiroTools());
   const stayOn = $derived(alwaysOnLabels(hiroTools.data ?? []));
+
+  // How Hiro replies to whoever is signed in, and its voice's emojis: the owner's section, so read for them only
+  const voice = who.me?.owner ? new VoiceOptions(() => who.me?.id ?? '') : null;
+  const PICK = 'h-7 w-34 text-xs';
 
   // The face test (Hiro Row 1 - Body): the dev admin only, never built into the live one, where there are no tabs.
   const hasTest = $derived(import.meta.env.DEV && !!who.me?.owner);
@@ -63,24 +71,38 @@
   {/if}
   {#if tab === 'options'}
     <!-- Permissions phase 2: writing to Hiro from the admin stays the owner's, and so does what goes with it -->
-    {#if who.me?.owner}
+    {#if who.me?.owner && voice}
       <PanelSection title="Your messages">
-        <PanelRow label="Get voice reply">
-          {#if ctrl.voiceReplyCheckboxDisabled && ctrl.voiceReplyCheckboxHint}
+        <PanelRow label="Hiro replies with">
+          {#if ctrl.noVoice}
             <Tooltip.Root>
-              <Tooltip.Trigger class="inline-flex text-warning" aria-label="Why voice reply is off">
+              <Tooltip.Trigger class="inline-flex text-warning" aria-label="Why no voice comes">
                 <CircleAlert class="size-3.5" />
               </Tooltip.Trigger>
-              <Tooltip.Content class="max-w-xs text-xs leading-relaxed">{ctrl.voiceReplyCheckboxHint}</Tooltip.Content>
+              <Tooltip.Content class="max-w-xs text-xs leading-relaxed">{ctrl.noVoice}</Tooltip.Content>
             </Tooltip.Root>
           {/if}
-          <Switch
-            size="sm"
-            bind:checked={ctrl.requestVoiceReplyUi}
-            disabled={ctrl.voiceReplyCheckboxDisabled}
-            aria-label="Get voice reply"
+          <PickSelect
+            class={PICK}
+            label="Hiro replies with"
+            value={voice.read.data?.replies ?? ''}
+            options={personReplyOptions(voice.read.data?.house)}
+            text={voice.read.data?.replies === '' ? 'As the house' : undefined}
+            disabled={!voice.read.data || voice.saving.busy}
+            onchange={(way) => void voice.pickReplies(way)}
           />
         </PanelRow>
+        <PanelRow label="Emojis in voice">
+          <PickSelect
+            class={PICK}
+            label="Emojis in voice"
+            value={voice.read.data?.emoji ?? ''}
+            options={EMOJI_WAY_OPTIONS}
+            disabled={!voice.read.data || voice.saving.busy}
+            onchange={(way) => void voice.pickEmoji(way)}
+          />
+        </PanelRow>
+        <Feedback action={voice.saving} error={voice.read.error} class="text-xs" />
         <PanelRow
           label="Use knowledge"
           title="The reply also looks in the workspace's knowledge"

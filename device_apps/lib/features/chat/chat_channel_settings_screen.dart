@@ -112,42 +112,10 @@ class _ChatChannelSettingsScreenState
 
   @override
   Widget build(BuildContext context) {
-    final voiceReplyEnabled = ref.watch(
-      channelVoiceReplyEnabledProvider(widget.channelId),
-    );
-    final channelCapabilities = ref.watch(
-      channelCapabilitiesProvider(widget.channelId),
-    );
-    final voiceRepliesAvailable = channelCapabilities?.output.voice ?? true;
-
     return Scaffold(
       appBar: AppBar(title: const Text(AppStrings.chatChannelSettingsTitle)),
       body: ListView(
         children: [
-          SwitchListTile(
-            secondary: Icon(
-              voiceReplyEnabled
-                  ? Icons.record_voice_over_rounded
-                  : Icons.text_fields_rounded,
-              color: voiceRepliesAvailable
-                  ? null
-                  : Theme.of(context).colorScheme.onSurface.withValues(
-                        alpha: 0.45,
-                      ),
-            ),
-            title: const Text(AppStrings.voiceRepliesTitle),
-            subtitle: const Text(AppStrings.voiceRepliesSubtitle),
-            value: voiceReplyEnabled,
-            // No SnackBars: toggling replies must not cover the chat composer area.
-            onChanged: voiceRepliesAvailable
-                ? (next) async {
-                    await ref
-                        .read(voiceReplyPreferenceProvider.notifier)
-                        .setVoiceReplyEnabled(widget.channelId, next);
-                  }
-                : null,
-          ),
-          const Divider(height: 1),
           ListTile(
             enabled:
                 !_clearBusy &&

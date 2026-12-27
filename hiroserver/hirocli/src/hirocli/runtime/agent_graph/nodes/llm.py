@@ -90,7 +90,7 @@ def _llm_decision(message: AIMessage) -> tuple[str, str]:
 
 
 def _has_words_or_calls(message: AIMessage) -> bool:
-    """Whether an answer is one: words for the person, or a tool to run. Pure."""
+    """Whether an answer is one: words or an emoji for the person, or a tool to run. Pure."""
     return bool(getattr(message, "tool_calls", None)) or not says_nothing(normalize_reply_content(message.content))
 
 
@@ -99,7 +99,7 @@ def _without_tool_calls(response: AIMessage) -> AIMessage:
     result would break the next turn's history; with no text, the person reads ``LAST_ANSWER_FALLBACK``."""
     text = normalize_reply_content(response.content).strip()
     dropped = [tool_call_name(c) or "unknown" for c in (response.tool_calls or [])]
-    if not text:
+    if says_nothing(text):  # nothing, or the reply's form with nothing in it
         log.warning(
             "⚠️ Last answer came back with no text — the person gets the fallback words",
             asked_tools=dropped,

@@ -52,7 +52,8 @@ from ...domain.memory_ingest_cursor import (
     save_purpose,
     set_read_to,
 )
-from ...domain.message_store import _sync_list
+from ...domain.message_marks import BY_HIRO, emojis_in
+from ...domain.message_store import COMPLETED, _sync_list
 from ...domain.wake_ups import Job
 from ...runtime import stories
 from ...runtime.scheduler import JobFailed, JobRun, Later
@@ -109,7 +110,7 @@ def to_read(rows: list[dict[str, Any]], *, quiet: bool) -> list[dict[str, Any]]:
         following = at + 1
         while following < len(turns) and not _is_user(turns[following]) and _replies_to(turns[following], row):
             following += 1
-        if quiet or following > at + 1:
+        if quiet or following > at + 1 or _answered_by_emoji(row):
             end = following
     return turns[:end]
 
@@ -117,6 +118,14 @@ def to_read(rows: list[dict[str, Any]], *, quiet: bool) -> list[dict[str, Any]]:
 def _replies_to(row: dict[str, Any], message: dict[str, Any]) -> bool:
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     return bool(meta.get("in_reply_to")) and str(meta.get("in_reply_to")) == str(message.get("external_id") or "")
+
+
+def _answered_by_emoji(row: dict[str, Any]) -> bool:
+    """Whether Hiro answered a message with an emoji alone: its turn has ended, and no reply of his follows it. While
+    the turn runs, the emoji may go before its words."""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    agent = meta.get("agent") if isinstance(meta.get("agent"), dict) else {}
+    return agent.get("status") == COMPLETED and bool(emojis_in(meta).get(BY_HIRO))
 
 
 def exchanges_in(turns: list[dict[str, Any]]) -> int:

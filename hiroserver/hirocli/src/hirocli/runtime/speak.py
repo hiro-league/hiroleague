@@ -73,6 +73,7 @@ from ..domain.expression import (
     switched,
     why_not,
 )
+from ..domain.message_marks import REPLY_TO_KEY
 from ..domain.said import (
     APP,
     APP_MESSAGE,
@@ -136,6 +137,11 @@ class Saying:
     # picks theirs (phase 5). A kind the character words here is known to be written by it.
     by_character: bool = False
     answers_text: str = ""  # a reply: the person's words it answers, which the picker reads with it
+    # A reply that quotes an earlier message of the person's (``domain/message_marks.py``)
+    reply_to: Mapping[str, Any] | None = None
+    # A reply on WhatsApp whose voice stands for its words: kept, and held until its voice goes or can't
+    # (``Spoken.held``; its asker lets it go)
+    voice_alone: bool = False
 
 
 @dataclass
@@ -157,6 +163,7 @@ class Spoken:
     # Why each part of it that doesn't show doesn't (Hiro Row 1 - Body, phase 12), kept with it; carried in no frame
     not_shown: dict[str, dict[str, Any]] = field(default_factory=dict)
     already: bool = False
+    held: UnifiedMessage | None = None  # a reply's frame, not sent: it waits for its voice (``Saying.voice_alone``)
     waits_for_card: bool = False  # the WhatsApp copy goes in a few seconds, with its link's card
     name: str = ""
     number: str = ""
@@ -594,7 +601,7 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
     answers = saying.answers
     if answers is None:
         raise ValueError(f"A {kind.name} names the message it answers")
-    frame = _build_reply_envelope(answers, out.words, saying.sending_id, out.expression)
+    frame = _build_reply_envelope(answers, out.words, saying.sending_id, out.expression, saying.reply_to)
     card: ToMake | None = None
     held = False
     conversation_id = saying.conversation_id
@@ -611,15 +618,22 @@ async def _reply(ctx: ServerContext, saying: Saying, kind: Kind, out: Spoken, em
         now = utc_now()
         until = now + timedelta(minutes=int(_chat(ctx).answer_window_min))
         card = await _card_to_make(ctx, kind, out.words, conversation_id)
-        # On WhatsApp the card is part of the message, which waits for it a few seconds (``runtime/link_cards.py``)
-        held = card is not None and answers.routing.channel == _WHATSAPP_CHANNEL
-        states = reply_delivery.waiting(answers.routing.channel, until=until,
-                                        earliest=card.place_waits(now) if card is not None and held else None)
+        # On WhatsApp the card is part of the message, which waits for it a few seconds (``runtime/link_cards.py``);
+        # one that waits for its voice goes with the card it has by then
+        held = card is not None and answers.routing.channel == _WHATSAPP_CHANNEL and not saying.voice_alone
+        earliest = card.place_waits(now) if card is not None and held else None
+        if saying.voice_alone:
+            # By then its turn has ended, and its words went with it; a core that stopped meanwhile sends them then
+            earliest = min(now + timedelta(seconds=int(_chat(ctx).turn_time_limit_s)), until)
+        states = reply_delivery.waiting(answers.routing.channel, until=until, earliest=earliest)
         out.row_id = await _keep(Path(ctx.workspace_path), conversation_id, out.words, saying, kind,
                                  {"in_reply_to": answers.routing.id, **states,
+                                  **({REPLY_TO_KEY: dict(saying.reply_to)} if saying.reply_to else {}),
                                   **(card.details(now) if card is not None else {})}, out.expression, out.not_shown)
         out.kept = out.row_id is not None
-    if emit is not None:
+    if emit is not None and saying.voice_alone and out.row_id is not None:
+        out.held = frame
+    elif emit is not None:  # a reply that couldn't be kept has nothing to wait on: its words go now
         if held and out.row_id is not None and conversation_id is not None:
             ctx.send_lines.cards.hold(out.row_id, saying.sending_id, conversation_id, _WHATSAPP_CHANNEL, frame)
         await emit(frame)

@@ -442,7 +442,7 @@ async def test_a_reaction_that_comes_once_the_reply_is_out_is_kept_as_a_reason_o
     sub.begin_run(inbound, saved)
     sub._run_state[inbound.routing.id]["reply_pk"] = 99  # the reply is out
     if turn_over:
-        sub.end_run(inbound.routing.id)
+        await sub.end_run(inbound.routing.id)
     await sub.dispatch(inbound, GRAPH_REACTION_COMPLETED, {
         "inbound_id": inbound.routing.id, "inbound_msg_pk": saved, "chat_channel_id": channel.id, "not_shown": {},
         "reaction": {"feeling": "amused", "strength": 1.0, "by": "model", "action": {"name": "laughing"}}})

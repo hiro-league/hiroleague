@@ -109,18 +109,20 @@ def test_logs_see_reaches_the_logs_and_nothing_else() -> None:
 
 def test_their_own_things_open_no_admin_route() -> None:
     send = ("POST", "/api/chat-channels/{channel_id}/messages/send")
+    # their emoji on a message of their own conversation, held to the same rule
+    emoji = ("PUT", "/api/chat-channels/{channel_id}/messages/by-external/{external_message_id}/emoji")
     # the sounds of Hiro's words, for its mouth as it answers them: no data of anyone's (Hiro Row 1 - Body)
     sounds = ("POST", "/api/voice/sounds")
     kid = _access("conversations.see:own", "memories.see:own", "assistant.talk")
     # the apps card with its pictures, and pairing their own phone
     outside = ("/api/apps", "/api/apps/{extension}/picture", "/api/devices/pairing-code")
     assert not any(_allows(kid, m, p) for m, p in EVERY_ROUTE
-                   if not p.startswith("/api/auth/") and p not in outside and (m, p) not in (send, sounds, *DEVICE_SETUP))
+                   if not p.startswith("/api/auth/") and p not in outside and (m, p) not in (send, emoji, sounds, *DEVICE_SETUP))
     everyone = _access("conversations.see")
     assert _allows(everyone, "GET", "/api/chat-channels/{channel_id}/messages")
     # Writing to Hiro is talking to it (Permissions phase 3): the route sends into the writer's own conversation only
-    assert not _allows(everyone, *send)
-    assert _allows(kid, *send)
+    assert not _allows(everyone, *send) and not _allows(everyone, *emoji)
+    assert _allows(kid, *send) and _allows(kid, *emoji)
 
 
 def test_a_change_needs_the_change_and_the_owner_has_everything() -> None:

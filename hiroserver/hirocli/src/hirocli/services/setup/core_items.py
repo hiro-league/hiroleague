@@ -8,7 +8,8 @@ owner      needed    someone holds the Owner role and has an admin sign-in      
 ai         needed    Hiro's chat profile is picked                                         its fields: provider, key, and
                                                                                           the models for chat, listening
                                                                                           and memory (shown, recommended
-                                                                                          one marked, changeable)
+                                                                                          one marked, changeable), and
+                                                                                          a voice (none unless picked)
 memory     optional  memory is on and its embedding profile is picked (long-term memory)  its page
 family     optional  the family list holds someone beside the owner                         its page
 phone      optional  a device is paired                                                    its page
@@ -42,7 +43,8 @@ from ...domain.channel_config import load_channel_config
 from ...domain.config import load_config
 from ...domain.credential_store import CredentialStore
 from ...domain.model_catalog import get_model_catalog
-from ...domain.onboarding_defaults import pick_listen_model, recommended_job_models
+from ...domain.onboarding_defaults import (VoiceChoice, pick_listen_model, pick_voice, picked_voice,
+                                           recommended_job_models, voice_choices)
 from ...domain.service_keys import KeyNotKept
 from ...domain.pairing import load_approved_devices
 from ...domain.people import OWNER_ROLE, PeopleError, list_people
@@ -56,6 +58,8 @@ log = Logger.get("SETUP")
 
 CORE = None  # an item's link to the core's own admin (PageLink.app None)
 CHAT, LISTEN, MEMORY = "chat_model", "listen_model", "memory_model"  # the AI item's model fields
+VOICE = "voice"  # the AI item's voice field
+VOICE_OFF = "off"  # its choice for no voice for now, the one taken when none is picked
 # The providers whose key the AI item takes: each recommends a chat model in the catalog
 KEY_PROVIDERS = ("openai", "anthropic", "google", "deepseek")
 MEMORY_LATER = "later"  # the AI item's memory choice: no memory model for now, long-term memory left as an optional item
@@ -186,6 +190,15 @@ def _memory_options() -> list[SetupChoice]:
     return models + later
 
 
+def _voice_options() -> list[SetupChoice]:
+    """For each provider that can speak: no voice for now, then its voices."""
+    voices = voice_choices(get_model_catalog(), list(KEY_PROVIDERS))
+    return [option for pid in dict.fromkeys(v.provider_id for v in voices)
+            for option in (SetupChoice(value=VOICE_OFF, label="Off", when=pid, recommended=True),
+                           *(SetupChoice(value=v.value, label=v.label, when=pid) for v in voices
+                             if v.provider_id == pid))]
+
+
 def _read_ai(ctx: Context) -> SetupItem:
     prefs = load_preferences(ctx.path)
     chat = prefs.ai.profiles.get(prefs.llm.chat_profile or "")
@@ -205,6 +218,11 @@ def _read_ai(ctx: Context) -> SetupItem:
                    options=_models("stt"), value=listen.model if listen is not None else None,
                    hint="Optional. Hiro understands voice messages. Without it, you type to Hiro."),
     ]
+    # Asked while Hiro has no voice: the Voices page changes the one it has
+    if picked_voice(prefs) is None:
+        fields.append(SetupField(key=VOICE, label="Hiro speaks with", kind=FIELD_CHOICE, required=False,
+                                 depends_on="provider", options=_voice_options(),
+                                 hint="Optional. Hiro answers in voice too. Without it, Hiro writes."))
     # Memory's model is picked once: another model can't read what memory already keeps, so once memory has one, this
     # item never offers to change it (the Catalog page says what changing it means).
     if resolve_graphiti_embedder_model(prefs) is None:
@@ -252,25 +270,26 @@ def _save_ai(ctx: Context, values: dict[str, str]) -> SetupSaved:
     except KeyNotKept as exc:  # its words are for people
         return refused("api_key", str(exc))
     # Empty: a job this provider has no model for, or memory that has its model already: left as it is.
-    words = set_models(ctx, chat, listen or None, memory or None)
+    voice = values.get(VOICE, "")
+    words = set_models(ctx, chat, listen or None, memory or None, voice if voice != VOICE_OFF else None)
     log.info(f"✅ AI key added — {name} · chat {chat}{f', listening {listen}' if listen else ''}"
              f"{f', memory {memory}' if memory else ''}", provider=pid)
     return SetupSaved(saved=True, done=_read_ai(ctx).done, said=words)
 
 
-def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) -> str:
+def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None, voice: str | None = None) -> str:
     """The model for each thing Hiro does, saved, and what was set in words: Hiro's chat profile on ``chat``,
     listening on ``listen`` ('' = off), memory's model ``memory`` (MEMORY_LATER = none for now: long-term memory
-    stays off, an optional item; memory itself stays on). None leaves that one as it is. The one save for the AI
-    item (``hiro setup``) and the welcome wizard's models screen. Memory's model is picked once: a memory that has one
-    keeps it (the caller checks first, ``memory_locked``)."""
+    stays off, an optional item; memory itself stays on), its replies spoken with ``voice`` ('' = off).
+    None leaves that one as it is. The one save for the AI item (``hiro setup``) and the welcome wizard's models
+    screen. Memory's model is picked once: a memory that has one keeps it (the caller checks first, ``memory_locked``)."""
     catalog = get_model_catalog()
     job_models = recommended_job_models(
         catalog, AvailableModelsService(catalog, CredentialStore(ctx.path, ctx.workspace_id)))
     # One change through the preferences' one writer (the running core's copy, under its lock): a save made between
     # this read and this write is kept.
     said, listen, memory_on = preferences_runtime_for(ctx.path).change(
-        lambda prefs: _set_models_on(prefs, chat, listen, memory, job_models))
+        lambda prefs: _set_models_on(prefs, chat, listen, memory, job_models, voice))
     words = ", ".join(said[:-1]) + f" and {said[-1]}" if len(said) > 1 else said[0]
     words += "."
     if not listen:
@@ -280,8 +299,20 @@ def set_models(ctx: Context, chat: str, listen: str | None, memory: str | None) 
     return f"{words} You can change these on the AI Models & Profiles page."
 
 
-def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
-                   memory: str | None, job_models: Mapping[str, str]) -> tuple[list[str], str, bool]:
+def _set_voice_on(prefs: WorkspacePreferences, voice: str | None) -> VoiceChoice | None:
+    """Hiro speaks with ``voice`` ('' = it doesn't; None, or the one it has: left as it is); the voice newly picked."""
+    if voice is None or voice == picked_voice(prefs):
+        return None
+    catalog = get_model_catalog()
+    choice = next((v for v in voice_choices(catalog, [voice.partition(":")[0]]) if v.value == voice), None)
+    if voice and choice is None:
+        raise ValueError(f"No voice {voice!r} in the catalog")  # both callers check it first
+    pick_voice(prefs, choice, catalog)
+    return choice
+
+
+def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None, memory: str | None,
+                   job_models: Mapping[str, str], voice: str | None = None) -> tuple[list[str], str, bool]:
     """``set_models``' change, made on ``prefs``: (what was set, in words; the listening model now, '' = off;
     long-term memory on)."""
     _pick_chat(prefs, chat, job_models)
@@ -304,6 +335,8 @@ def _set_models_on(prefs: WorkspacePreferences, chat: str, listen: str | None,
         said.append(f"remembers with {_model_name(memory)}")
     elif memory_on:
         said.append(f"remembers with {_model_name(resolve_graphiti_embedder_model(prefs) or memory or '')}")
+    if (speaks := _set_voice_on(prefs, voice)) is not None:
+        said.append(f"speaks with {speaks.label.split(' (')[0]}")
     return said, listen, memory_on
 
 

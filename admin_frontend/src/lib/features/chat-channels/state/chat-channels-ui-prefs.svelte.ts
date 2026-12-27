@@ -11,11 +11,6 @@ import { createPersistentState } from '$lib/state/create-persistent-state.svelte
 export type ChatChannelsUiPrefs = ReturnType<typeof createChatChannelsUiPrefs>;
 
 export function createChatChannelsUiPrefs() {
-  const requestVoiceReplyState = createPersistentState({
-    key: PREF_KEYS.chatChannelsVoiceReply,
-    tier: 'local',
-    codec: boolCodec(false, 'bool01')
-  });
   const useKnowledgeState = createPersistentState({
     key: PREF_KEYS.chatChannelsUseKnowledge,
     tier: 'local',
@@ -42,17 +37,7 @@ export function createChatChannelsUiPrefs() {
     codec: boolCodec(true, 'bool01')
   });
 
-  /** When set, overrides voice-reply display without persisting (non-voice character selected). */
-  let voiceReplyTransientOff = $state(false);
-
   return {
-    get requestVoiceReply() {
-      return voiceReplyTransientOff ? false : requestVoiceReplyState.value;
-    },
-    set requestVoiceReply(v: boolean) {
-      voiceReplyTransientOff = false;
-      requestVoiceReplyState.value = v;
-    },
     get useKnowledge() {
       return useKnowledgeState.value;
     },
@@ -82,10 +67,6 @@ export function createChatChannelsUiPrefs() {
     },
     set showAgentTools(v: boolean) {
       showAgentToolsState.value = v;
-    },
-
-    clearVoiceReplyTransient() {
-      voiceReplyTransientOff = true;
     }
   };
 }

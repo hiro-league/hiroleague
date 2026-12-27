@@ -15,6 +15,7 @@ import '../../data/remote/gateway/unified_message.dart';
 import '../../domain/models/message/audio_attachment.dart';
 import '../../domain/models/message/message.dart';
 import '../../domain/models/message/message_content.dart';
+import '../../domain/models/message/message_marks.dart';
 import '../../domain/models/message/message_status.dart';
 import '../../domain/repositories/message_repository.dart';
 import '../../platform/storage/audio_storage_service.dart';
@@ -110,6 +111,7 @@ class MessageRepositoryImpl implements MessageRepository {
     required String body,
     required DateTime timestamp,
     String? metadata,
+    QuotedMessage? replyTo,
   }) async {
     await _messagesDao.insertMessage(
       MessagesCompanion.insert(
@@ -122,9 +124,18 @@ class MessageRepositoryImpl implements MessageRepository {
         status: MessageStatus.sending.name,
         isOutbound: Value(true),
         metadata: Value(metadata),
+        replyTo: Value(_json(replyTo?.toJson())),
       ),
     );
   }
+
+  @override
+  Future<int?> serverChannelId(String channelId) async =>
+      (await _channelsDao.getById(channelId))?.serverId;
+
+  @override
+  Future<void> setEmojis(String messageId, MessageEmojis emojis) =>
+      _messagesDao.updateEmojis(messageId, jsonEncode(emojis.toJson()));
 
   @override
   Future<void> upsertLocalAudioAttachment({
@@ -216,6 +227,7 @@ class MessageRepositoryImpl implements MessageRepository {
             isUtc: true,
           ),
           audio: audio,
+          replyTo: QuotedMessage.read(_read(row.replyTo)),
         ),
       );
     }
@@ -313,6 +325,9 @@ class MessageRepositoryImpl implements MessageRepository {
 
       case EventWire.messageContentAdded:
         await _keepCard(refId, event.data);
+
+      case EventWire.messageEmojis:
+        await setEmojis(refId, MessageEmojis.read(event.data['emojis']));
 
       case EventWire.resourceChanged:
         _log.debug('Resource changed hint received');
@@ -536,6 +551,7 @@ class MessageRepositoryImpl implements MessageRepository {
         status: MessageStatus.delivered.name,
         isOutbound: Value(isOutbound),
         transcript: Value(transcript),
+        replyTo: Value(_replyToOf(msg)),
       ),
     );
 
@@ -673,6 +689,7 @@ class MessageRepositoryImpl implements MessageRepository {
         timestampMs: timestamp.millisecondsSinceEpoch,
         status: MessageStatus.delivered.name,
         isOutbound: Value(isOutbound),
+        replyTo: Value(_replyToOf(msg)),
       ),
     );
     // A message that waited for this phone brings its link's card with it
@@ -735,8 +752,20 @@ class MessageRepositoryImpl implements MessageRepository {
       ),
       status: MessageStatus.fromName(row.status),
       isOutbound: row.isOutbound,
+      replyTo: QuotedMessage.read(_read(row.replyTo)),
+      emojis: MessageEmojis.read(_read(row.emojis)),
     );
   }
+
+  /// The earlier message a frame replies to, as it is kept; null for none.
+  static String? _replyToOf(UnifiedMessage msg) => _json(
+    QuotedMessage.read(msg.routing.metadata[MetadataWire.replyTo])?.toJson(),
+  );
+
+  static String? _json(Map<String, dynamic>? value) =>
+      value == null ? null : jsonEncode(value);
+
+  static Object? _read(String? json) => json == null ? null : jsonDecode(json);
 
   static AudioAttachment _audioAttachmentFromRecord(
     MessageAttachmentRecord row,

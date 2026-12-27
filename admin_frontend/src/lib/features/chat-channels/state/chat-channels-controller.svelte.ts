@@ -3,7 +3,8 @@ import {
   deleteChatChannel,
   listChatChannels,
   type ChatChannelRow,
-  type ChatHistoryMessage
+  type ChatHistoryMessage,
+  type ReplyTo
 } from '$lib/api/chat-channels';
 import { personPhotoSrc } from '$lib/api/people';
 import { listCharacters, type CharacterRow } from '$lib/api/characters';
@@ -19,6 +20,7 @@ import { createChatChannelsUiPrefs } from '$lib/features/chat-channels/state/cha
 import { createChatMessagesEngine } from '$lib/features/chat-channels/state/chat-messages-engine.svelte';
 import { createChatCharacterResolved } from '$lib/features/chat-channels/state/chat-character-resolved.svelte';
 import { createChatComposer } from '$lib/features/chat-channels/state/chat-composer.svelte';
+import { createChatEmojis } from '$lib/features/chat-channels/state/chat-emojis.svelte';
 import { createChatChannelForm } from '$lib/features/chat-channels/state/chat-channel-form.svelte';
 import type { ChatChannelsTabPreference } from '$lib/preferences/keys';
 
@@ -45,7 +47,7 @@ export function createChatChannelsPageController() {
   const busy = $derived(work.busy || form.busy);
   /** Confirm/delete/discard overlay flags live here so destructive UX rules stay centralized. */
   const dlg = createChatChannelsDialogs({ isBusy: () => busy });
-  /** Composer/bubble UI toggles (voice-reply, use-knowledge, disable-tools, stats, tools) — localStorage-backed. */
+  /** Composer/bubble UI toggles (use-knowledge, disable-tools, stats, tools) — localStorage-backed. */
   const uiPrefs = createChatChannelsUiPrefs();
   /**
    * Live-conversation engine — message list + polling loop + agent typing/voice state.
@@ -62,20 +64,19 @@ export function createChatChannelsPageController() {
       : null
   );
 
-  /** Resolved TTS config for the selected channel's character — gates the "Get voice reply" toggle. */
-  const charResolved = createChatCharacterResolved({
-    getSelectedChannel: () => selectedChannel,
-    uiPrefs
-  });
+  /** Resolved TTS config for the selected channel's character: whether a reply can come with a voice. */
+  const charResolved = createChatCharacterResolved({ getSelectedChannel: () => selectedChannel });
 
   /** Message composer — draft box, mic capture, and the text/voice send flow. */
   const composer = createChatComposer({
     getSelectedChannelId: () => selectedChannelId,
     engine,
     uiPrefs,
-    effectiveRequestVoiceReply: () => charResolved.effectiveRequestVoiceReply(),
+    canSpeak: () => charResolved.canSpeak,
     notify: toast.show
   });
+
+  const emojis = createChatEmojis({ engine, notify: toast.show });
 
   /** Character browse photo only (no channel thumbnail fallback). */
   const messagesHeaderPhotoSrc = $derived.by(() => {
@@ -370,6 +371,13 @@ export function createChatChannelsPageController() {
     discardRecording: composer.discardRecording,
     disposeActiveRecording: composer.disposeActiveRecording,
 
+    replyTo: composer.replyTo,
+    cancelReply: composer.cancelReply,
+    get replyingTo(): ReplyTo | null {
+      return composer.replyingTo;
+    },
+    emojisOf: emojis.shown,
+    pressEmoji: emojis.press,
 
     get activeTab() {
       return nav.activeTab;
@@ -384,12 +392,6 @@ export function createChatChannelsPageController() {
         engine.resetConversation();
       }
       selectedChannelId = v;
-    },
-    get requestVoiceReplyUi() {
-      return uiPrefs.requestVoiceReply;
-    },
-    set requestVoiceReplyUi(v: boolean) {
-      uiPrefs.requestVoiceReply = v;
     },
     get useKnowledgeUi() {
       return uiPrefs.useKnowledge;
@@ -554,11 +556,9 @@ export function createChatChannelsPageController() {
       return someoneElses(selectedChannel, channels);
     },
 
-    get voiceReplyCheckboxDisabled(): boolean {
-      return charResolved.voiceReplyCheckboxDisabled;
-    },
-    get voiceReplyCheckboxHint(): string {
-      return charResolved.voiceReplyCheckboxHint;
+    /** Why no reply can come with a voice ('' when one can). */
+    get noVoice(): string {
+      return charResolved.noVoice;
     },
 
     get channelFormDirty(): boolean {

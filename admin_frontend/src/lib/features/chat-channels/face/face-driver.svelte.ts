@@ -11,8 +11,8 @@
 // - A new reply whose voice is still being made: Hiro still thinks; when the voice lands the face plays it, and if it
 //   never comes, the face says the words at a speaking pace.
 // - A new reply with no voice: the face says it at a speaking pace.
-// - Any clip of Hiro's played (from the chat, or by the face): the face says that clip's message, timed to the clip,
-//   and stops when the clip stops. A clip of a person's own never makes Hiro speak.
+// - Any voice of Hiro's in the player (from the chat, or by the face): the face says its message at the sound's own
+//   place, waits while it is paused, and stops when it stops. A person's own voice never makes Hiro speak.
 //
 // Phase 10: Hiro first reacts to the person's message. The reaction lands on their message while Hiro thinks: the face
 // moves into it, plays its action, and fades slowly toward the calm rest. The reply's own feeling takes over when the
@@ -23,23 +23,13 @@
 //
 // A reply whose feeling a model picks is sent before the pick, so it can land a moment after the words: the face stays
 // as it is until then, and the feeling, the strip's sign and the action join the words already being said.
-import { fromStore, get } from 'svelte/store';
 import { untrack } from 'svelte';
 import {
-  fetchChatMessageAttachmentBlob,
   historyMessageFirstAudio,
   historyMessageText,
-  parseMessageAttachmentSlot,
   type ChatHistoryMessage
 } from '$lib/api/chat-channels';
-import { getWordSounds } from '$lib/api/voice';
-import {
-  chatAudioActive,
-  chatAudioPlaybackRate,
-  pauseChatAudio,
-  releaseChatAudioPlayback,
-  takeoverChatAudioPlayback
-} from '$lib/features/chat-channels/chat-audio-coordinator';
+import { voicePlayer } from '$lib/features/chat-channels/voice-player.svelte';
 import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
 import { STRIP_SIGNS } from '$lib/features/hiro-face/body/strip-signs.js';
 import { ACTIONS } from '$lib/features/hiro-face/body/actions.js';
@@ -57,13 +47,12 @@ import {
   type StripSign
 } from './face-doing';
 import { faceReplay, reactionBefore } from './face-replay.svelte';
+import { createFaceWords } from './face-words.svelte';
 import { justArrived, NOTHING_SEEN } from './just-arrived';
-import { speechTiming, wordsOf, type MouthBeat, type SpokenWord } from './mouth-track';
-import { retimed, spokenMs, subtitlesOf, type Subtitle } from './subtitles';
+import type { MouthBeat } from './mouth-track';
+import { piecesOf } from './speech-timeline';
 import { listenTo } from './voice-level';
 
-/** A reply with no words to show (a picture) still speaks for a moment. */
-const NO_WORDS_MS = 1_800;
 /** A feeling holds at least this long, and a moment past the reply's last subtitle. */
 const HOLD_SECONDS = 8;
 const HOLD_PAST_SECONDS = 2;
@@ -73,47 +62,8 @@ const REACTION_HOLD_SECONDS = 3;
  *  this long before the words, or as long as its action lasts. */
 const REPLAY_START_MS = 300;
 const REPLAY_REACTION_SECONDS = 2.5;
-/** The words' sounds come from the core; past this wait, the words are timed evenly instead. */
-const SOUNDS_WAIT_MS = 1_500;
 /** A voice being made that hasn't landed by then isn't coming: the words are said without it. */
 const VOICE_WAIT_MS = 90_000;
-/** How long the face waits to learn a clip's length before timing the words at a speaking pace. */
-const CLIP_LENGTH_WAIT_MS = 3_000;
-
-/** Each subtitle's words' sounds, from the core in one call; none (even timing) when it can't answer in time. */
-async function soundsOf(subs: Subtitle[]): Promise<string[][]> {
-  const perSub = subs.map((s) => wordsOf(s.text));
-  if (!perSub.some((w) => w.length)) return perSub.map(() => []);
-  try {
-    const { sounds } = await getWordSounds(perSub.flat(), AbortSignal.timeout(SOUNDS_WAIT_MS));
-    let at = 0;
-    return perSub.map((words) => sounds.slice(at, (at += words.length)));
-  } catch (e) {
-    // The core logs why; here the mouth just opens once a word.
-    console.warn("Hiro's face: no sounds for this reply's words; the mouth opens once a word", e);
-    return perSub.map(() => []);
-  }
-}
-
-/** A clip's length as heard (its playback speed counted), or null when it can't be read soon. */
-function clipMs(el: HTMLAudioElement): Promise<number | null> {
-  const now = () =>
-    Number.isFinite(el.duration) && el.duration > 0 ? (el.duration * 1000) / (el.playbackRate || 1) : null;
-  const known = now();
-  if (known !== null) return Promise.resolve(known);
-  return new Promise((done) => {
-    const timer = setTimeout(() => done(now()), CLIP_LENGTH_WAIT_MS);
-    el.addEventListener(
-      'loadedmetadata',
-      () => {
-        clearTimeout(timer);
-        done(now());
-      },
-      { once: true }
-    );
-  });
-}
-
 /** What the driver hands the face. */
 export type FaceOut = {
   /** A reply's feeling, and how long it holds before it fades to rest. */
@@ -130,21 +80,16 @@ export type FaceOut = {
 
 /** @param subtitleChars how many letters one subtitle may hold, for the face's size now. */
 export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut, subtitleChars: () => number) {
-  const clip = fromStore(chatAudioActive);
-  // Hiro's words are being said: at a speaking pace, or with a voice.
+  const words = createFaceWords(subtitleChars, out.say);
+  // Hiro's words are being said with no voice (or it acts before or after its words).
   let reading = $state(false);
-  // One of Hiro's clips is playing.
-  let hiroVoice = $state(false);
+  // The voice of Hiro's the face says, playing or paused; null for a person's own.
+  const voice = $derived(voicePlayer.current?.hiro ? voicePlayer.current : null);
   // A new reply's voice is being made: Hiro still thinks until it lands.
   let voiceComing = $state<ChatHistoryMessage | null>(null);
-  // The subtitle up now, its words, numbered so the same words twice still show as a new one; and the word being said.
-  let subtitle = $state<(Subtitle & { n: number; words: SpokenWord[] }) | null>(null);
-  let word = $state(-1);
   let readingTimer: ReturnType<typeof setTimeout> | undefined;
   let voiceTimer: ReturnType<typeof setTimeout> | undefined;
-  let wordTimers: ReturnType<typeof setTimeout>[] = [];
-  let shown = 0;
-  // Each saying is numbered: one that a newer one replaced (or a stopped clip ended) stops where it is.
+  // Each saying is numbered: one that a newer one replaced, or a stop ended, goes no further.
   let saying = 0;
   // A new reply's action, until it is played: only a reply that just arrived acts, never one played again.
   let pending: { id: string; h: FaceAction } | null = null;
@@ -161,9 +106,12 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   let recalling = $state(false);
   let voiceLoading = $state(false);
   let replayTimer: ReturnType<typeof setTimeout> | undefined;
-  // The message whose words are about to be said (their sounds are on the way), and when the ones being said end.
+  // The message whose words are about to be said (their sounds are on the way).
   let starting: string | null = null;
-  let wordsEndAt = 0;
+  // The feeling of the message being said, shown again when a paused voice goes on.
+  let feltNow: FaceFeeling | null = null;
+  // The voice the face itself asked the player for.
+  let askedHere: unknown = null;
 
   /** The message as the list holds it now: its feeling may have landed since it was handed on. */
   const latest = (message: ChatHistoryMessage) => ctrl.messages.find((m) => m.id === message.id) ?? message;
@@ -198,37 +146,20 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     return true;
   }
 
-  function clearWords() {
-    for (const t of wordTimers) clearTimeout(t);
-    wordTimers = [];
-    word = -1;
-  }
-
   function stop() {
     clearTimeout(readingTimer);
-    clearWords();
     starting = null;
+    feltNow = null;
     reading = false;
-    subtitle = null;
-    out.say(null);
+    words.stop();
   }
 
-  // Each subtitle in turn, the mouth following its words and each word lit as it is said; Hiro speaks until the last
-  // one goes.
-  function play(subs: Subtitle[], sounds: string[][], i: number) {
-    clearWords();
-    if (i >= subs.length) {
-      const then = afterWords;
-      afterWords = null;
-      stop();
-      then?.();
-      return;
-    }
-    const { beats, words } = speechTiming(subs[i].text, subs[i].ms / 1000, sounds[i]);
-    subtitle = { ...subs[i], n: ++shown, words };
-    out.say(beats);
-    wordTimers = words.map((w, k) => setTimeout(() => (word = k), w.at * 1000));
-    readingTimer = setTimeout(() => play(subs, sounds, i + 1), subs[i].ms);
+  /** The words are over: an action that comes after them, else rest. */
+  function wordsOver() {
+    const then = afterWords;
+    afterWords = null;
+    stop();
+    then?.();
   }
 
   /** An action after the words: Hiro is still "speaking" (lit) while it acts, then rests. */
@@ -238,81 +169,49 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     readingTimer = setTimeout(stop, seconds * 1000);
   }
 
-  /** Says a message of Hiro's: its feeling and its words, timed to its clip when one plays, else at a speaking pace. */
-  async function sayMessage(message: ChatHistoryMessage, voice: HTMLAudioElement | null) {
-    const mine = ++saying;
-    stop();
-    reading = true;
-    voiceLoading = false;
-    starting = message.id;
-    const subs = subtitlesOf(historyMessageText(message), subtitleChars());
-    const [sounds, voiceMs] = await Promise.all([soundsOf(subs), voice ? clipMs(voice) : Promise.resolve(null)]);
-    if (mine !== saying) return;
+  /** A message's words begin: its feeling, the strip's sign, and its action. */
+  function begin(message: ChatHistoryMessage) {
     starting = null;
-    const timed = voiceMs && subs.length ? retimed(subs, voiceMs) : subs;
-    const ms = timed.length ? spokenMs(timed) : (voiceMs ?? NO_WORDS_MS);
     const during = takeAction(message, 'during');
     const after = takeAction(message, 'after');
+    feltNow = feelingToShow(latest(message));
     // An action after the words holds the feeling a little longer, as it plays over it.
-    const extra = after ? 3 : 0;
-    const { metadata } = latest(message);
-    const felt = feelingToShow(latest(message));
-    wordsEndAt = performance.now() + ms;
-    if (felt) out.feeling(felt, Math.max(HOLD_SECONDS, ms / 1000 + HOLD_PAST_SECONDS + extra));
-    const sign = stripSignOf(metadata, STRIP_SIGNS);
+    if (feltNow) out.feeling(feltNow, Math.max(HOLD_SECONDS, words.left + HOLD_PAST_SECONDS + (after ? 3 : 0)));
+    const sign = stripSignOf(latest(message).metadata, STRIP_SIGNS);
     if (sign) out.strip(sign);
     if (during) out.act(during, true);
     afterWords = after ? () => actAfter(after) : null;
-    if (timed.length) play(timed, sounds, 0);
-    else
-      readingTimer = setTimeout(() => {
-        const then = afterWords;
-        afterWords = null;
-        stop();
-        then?.();
-      }, ms);
   }
 
-  /** Plays a message's voice; the clip, once playing, makes the face say the message. */
+  /** Says a message of Hiro's with no voice, at a speaking pace. */
+  function sayMessage(message: ChatHistoryMessage) {
+    saying++;
+    stop();
+    reading = true;
+    starting = message.id;
+    void words.read(historyMessageText(message), () => begin(message), wordsOver);
+  }
+
+  /** Plays a message's voice; once it plays, the face says the message with it. */
   async function playVoiceOf(message: ChatHistoryMessage) {
     if (before(message, () => void playVoiceOf(message))) return;
-    const item = historyMessageFirstAudio(message);
-    if (!item) return void sayMessage(message, null);
+    const audio = historyMessageFirstAudio(message);
+    if (!audio) return sayMessage(message);
     // Fix: a voice whose file came after something newer was said (or after a stop) played over it
     const mine = ++saying;
     voiceLoading = true;
-    const optimistic = item.metadata?.optimistic_audio_url;
-    let url: string;
-    let owned = false;
     try {
-      if (typeof optimistic === 'string' && optimistic) url = optimistic;
-      else {
-        const slot = parseMessageAttachmentSlot(item.body) ?? 0;
-        url = URL.createObjectURL(await fetchChatMessageAttachmentBlob(message.channel_id, message.id, slot));
-        owned = true;
-      }
+      const started = voicePlayer.play({ channelId: message.channel_id, messageId: message.id, audio, hiro: true });
+      askedHere = voicePlayer.asked;
+      const plays = await started;
+      if (!plays && mine === saying) stop(); // stopped before it began
     } catch (e) {
       if (mine !== saying) return;
-      console.warn("Hiro's face: the reply's voice didn't load; its words are said without it", e);
-      return void sayMessage(message, null);
+      console.warn("Hiro's face: the reply's voice didn't play; its words are said without it", e);
+      sayMessage(message);
+    } finally {
+      if (mine === saying || !voicePlayer.loading) voiceLoading = false;
     }
-    if (mine !== saying) {
-      if (owned) URL.revokeObjectURL(url);
-      return;
-    }
-    const el = new Audio(url);
-    el.playbackRate = get(chatAudioPlaybackRate);
-    el.onplay = () => takeoverChatAudioPlayback(el, message.id);
-    el.onpause = () => releaseChatAudioPlayback(el);
-    el.onended = () => {
-      releaseChatAudioPlayback(el);
-      if (owned) URL.revokeObjectURL(url);
-    };
-    el.play().catch((e: unknown) => {
-      if (mine !== saying) return; // stopped before it began
-      console.warn("Hiro's face: the browser didn't let the voice play; its words are said without it", e);
-      void sayMessage(message, null);
-    });
   }
 
   function stopWaitingForVoice() {
@@ -325,6 +224,9 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
   function newReply(message: ChatHistoryMessage, again = false) {
     if (!again) endReplay();
     stopWaitingForVoice();
+    // Fix: a reply with no voice was said over an older one's voice still playing
+    voicePlayer.stop();
+    afterWords = null;
     const h = actionOf(message.metadata, ACTIONS);
     pending = h ? { id: message.id, h } : null;
     // The reply's own feeling rises as its words arrive, even while its voice is still being made (phase 10)
@@ -354,8 +256,8 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     faceReplay.playing = null;
   }
 
-  /** Stops whatever is being said or shown, and rests. */
-  function hush() {
+  /** Ends whatever is being said or shown, but the voice in the player. */
+  function dropOwn() {
     endReplay();
     stopWaitingForVoice();
     clearTimeout(actionTimer);
@@ -364,7 +266,18 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     voiceLoading = false;
     saying++;
     stop();
-    pauseChatAudio();
+  }
+
+  /** Stops whatever is being said or shown, its voice too. */
+  function hush() {
+    dropOwn();
+    voicePlayer.stop();
+  }
+
+  /** The stop beside the words: as it was before anything was said. */
+  function quiet() {
+    hush();
+    out.feeling(feelingOf(undefined, FEELINGS), 0);
   }
 
   /** Shows a message of Hiro's again: the reaction to the one it answers, then the message as when it was new. */
@@ -395,34 +308,36 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     untrack(() => {
       faceReplay.taken();
       if (asked.id) return replay(asked.id);
-      hush();
-      out.feeling(feelingOf(undefined, FEELINGS), 0);
+      quiet();
     });
   });
 
   // Over once nothing of it is left: neither the reaction, nor the words, nor the voice
   $effect(() => {
-    if (faceReplay.playing && !recalling && !reading && !voiceLoading && !hiroVoice && !voiceComing) endReplay();
+    if (faceReplay.playing && !recalling && !reading && !voiceLoading && !voice && !voiceComing) endReplay();
   });
 
   /** The new reply's feeling landed after its words: it joins them where they are now. */
   function feltLate(message: ChatHistoryMessage) {
     awaited = null;
-    const toCome = voiceComing?.id === message.id || starting === message.id;
-    const words = toCome ? 'to come' : reading ? 'being said' : 'over';
-    const left = reading && !toCome ? (wordsEndAt - performance.now()) / 1000 + HOLD_PAST_SECONDS : 0;
+    const soon = starting === message.id || voicePlayer.loading === message.id;
+    const toCome = soon || voiceComing?.id === message.id;
+    const now = reading || voice;
+    const spoken = toCome ? 'to come' : now ? 'being said' : 'over';
+    const left = now && !toCome ? words.left + HOLD_PAST_SECONDS : 0;
     const felt = feelingToShow(message);
+    if (now && !toCome) feltNow = felt ?? feltNow;
     if (felt) out.feeling(felt, Math.max(HOLD_SECONDS, left));
     const h = actionOf(message.metadata, ACTIONS);
     if (toCome) {
       // Said with its words, as if it had come with them; a voice still being made leaves room for an action before it
-      if (h) pending = { id: message.id, h: starting === message.id && h.when === 'before' ? { ...h, when: 'during' } : h };
+      if (h) pending = { id: message.id, h: soon && h.when === 'before' ? { ...h, when: 'during' } : h };
       return;
     }
     const sign = stripSignOf(message.metadata, STRIP_SIGNS);
     if (sign) out.strip(sign);
     if (!h) return;
-    const when = lateWhen(h.when, words);
+    const when = lateWhen(h.when, spoken);
     if (when === 'during') out.act(h, true);
     else if (when === 'after') afterWords = () => actAfter(h);
     else actAfter(h);
@@ -430,7 +345,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
 
   /** A new reply said with no voice: its action first when it comes before the words. */
   function sayNew(message: ChatHistoryMessage) {
-    if (!before(message, () => void sayMessage(message, null))) void sayMessage(message, null);
+    if (!before(message, () => sayMessage(message))) sayMessage(message);
   }
 
   let seen = NOTHING_SEEN;
@@ -446,6 +361,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     };
     untrack(() => {
       const otherChannel = now.channel !== seen.channel;
+      const watched = seen !== NOTHING_SEEN;
       const { seen: next, startOver, reply, reaction } = justArrived(seen, now);
       seen = next;
       if (startOver) {
@@ -456,11 +372,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
           stopWaitingForVoice();
           pending = null;
         }
-        if (otherChannel) {
-          endReplay();
-          saying++;
-          stop();
-        }
+        if (otherChannel && watched) hush();
         return;
       }
       if (reply) newReply(reply);
@@ -495,29 +407,51 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     });
   });
 
-  // One of Hiro's clips playing, from anywhere: the face says its message, timed to it, the mouth opening with its
-  // loudness; when the clip stops, the words stop with it.
+  // A voice asked for elsewhere (a message's own player) takes the place of what the face was doing by itself
   $effect(() => {
-    const active = clip.current;
-    if (!active?.messageId) return;
-    // Another clip played takes over from a message being shown again
+    const { asked } = voicePlayer;
     untrack(() => {
-      if (recalling || faceReplay.playing !== active.messageId) endReplay();
+      if (asked && asked !== askedHere) dropOwn();
     });
-    const message = untrack(() => ctrl.messages.find((m) => m.id === active.messageId));
-    if (!message || message.sender_type === 'user') return;
-    stopWaitingForVoice();
-    hiroVoice = true;
-    const ear = listenTo(active.el);
+  });
+
+  // One of Hiro's voices in the player, from anywhere: the face says its message, the mouth opening with its loudness;
+  // the words go when it stops or is over, and wait while it is paused.
+  $effect(() => {
+    const clip = voice;
+    if (!clip) return;
+    const message = untrack(() => ctrl.messages.find((m) => m.id === clip.messageId));
+    if (!message) return;
+    const mine = ++saying;
+    const ear = listenTo(clip.el);
     out.voice(ear.level);
-    void sayMessage(message, active.el);
+    untrack(() => {
+      stop();
+      void words.withVoice(historyMessageText(message), piecesOf(clip.audio.metadata));
+      begin(message);
+    });
     return () => {
       ear.stop();
       out.voice(null);
-      hiroVoice = false;
-      saying++;
-      stop();
+      if (mine !== saying) return; // something newer is being said already
+      untrack(() => {
+        if (voicePlayer.ended) return wordsOver();
+        afterWords = null;
+        stop();
+      });
     };
+  });
+
+  // A voice that goes on after a pause: its feeling had faded meanwhile
+  let wasPaused = false;
+  $effect(() => {
+    const paused = !!voice && !voicePlayer.playing;
+    untrack(() => {
+      if (wasPaused && voice && !paused && feltNow) {
+        out.feeling(feltNow, Math.max(HOLD_SECONDS, words.left + HOLD_PAST_SECONDS));
+      }
+      wasPaused = paused;
+    });
   });
 
   $effect(() => () => {
@@ -525,7 +459,8 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     clearTimeout(readingTimer);
     clearTimeout(voiceTimer);
     endReplay();
-    clearWords();
+    voicePlayer.stop();
+    words.stop();
   });
 
   const doing = $derived(
@@ -533,7 +468,7 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
       drafting: ctrl.draftMessage.trim().length > 0,
       recording: ctrl.recordingStartedAt !== null,
       agentTyping: ctrl.agentTyping || voiceComing !== null || recalling,
-      voicePlaying: hiroVoice,
+      voicePlaying: !!voice && voicePlayer.playing,
       reading
     })
   );
@@ -542,13 +477,12 @@ export function createFaceDriver(ctrl: ChatChannelsPageController, out: FaceOut,
     get doing() {
       return doing;
     },
-    /** The reply's words showing under the face now, or null. */
-    get subtitle() {
-      return subtitle;
+    /** The words under the face now, and which of them is being said. */
+    words,
+    /** Something is being said, with a voice or without: it can be stopped. */
+    get saying() {
+      return reading || recalling || voiceLoading || !!voice;
     },
-    /** Which of the subtitle's words is being said now (-1 before the first). */
-    get word() {
-      return word;
-    }
+    stop: quiet
   };
 }

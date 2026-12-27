@@ -164,6 +164,8 @@ export type PreferencePath =
   | 'rerank.uses'
   | 'version'
   | 'voice.clip_cache_mb'
+  | 'voice.emoji'
   | 'voice.hiro_profile'
   | 'voice.profiles'
+  | 'voice.replies_with'
   | 'voice.uses';

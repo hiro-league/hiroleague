@@ -67,6 +67,8 @@ export type AgentMessageMetadata = {
   current_step?: string | null;
   last_event?: string;
   reply_id?: string;
+  /** Whether a voice comes with the reply (its person's setting); absent on a reply from before it was said. */
+  speaks?: boolean;
   elapsed_ms?: number;
   error?: {
     message?: string;
@@ -78,6 +80,12 @@ export type AgentMessageMetadata = {
   tools?: AgentToolCall[];
 };
 
+/** The message another one replies to: its external id, whose it is, and about its first 200 letters. */
+export type ReplyTo = { id: string; by: 'person' | 'hiro'; words: string };
+
+/** The emojis given to a message, each only when there is one. */
+export type MessageEmojis = { person?: string; hiro?: string };
+
 /** Normalized history row from ``_sync_history`` (admin chat Messages tab). */
 export type ChatHistoryMessage = {
   /** Protocol / external message id (UUID hex, etc.). */
@@ -88,7 +96,11 @@ export type ChatHistoryMessage = {
   sender_id: string;
   created_at: string;
   content: ChatMessageContentItem[];
-  metadata?: Record<string, unknown> & { agent?: AgentMessageMetadata };
+  metadata?: Record<string, unknown> & {
+    agent?: AgentMessageMetadata;
+    reply_to?: ReplyTo;
+    emojis?: MessageEmojis;
+  };
 };
 
 export type ChatChannelPayload = {
@@ -200,15 +212,25 @@ export async function sendChatMessage(
     audio_base64?: string;
     audio_mime_type?: string;
     audio_duration_ms?: number;
-    request_voice_reply?: boolean;
     use_knowledge?: boolean;
     disable_tools?: boolean;
+    /** The external id of the message it replies to. */
+    reply_to?: string;
   }
 ) {
   return apiRequest<{ message_id: string; channel_id: number }>(
     `/chat-channels/${channelId}/messages/send`,
     { method: 'POST', body }
   );
+}
+
+/** Gives a message the person's emoji; '' takes it off. Answers with the message's emojis as they are now. */
+export async function setMessageEmoji(channelId: number, externalMessageId: string, emoji: string): Promise<MessageEmojis> {
+  const { emojis } = await apiRequest<{ emojis: MessageEmojis }>(
+    `/chat-channels/${channelId}/messages/by-external/${encodeURIComponent(externalMessageId)}/emoji`,
+    { method: 'PUT', body: { emoji } }
+  );
+  return emojis;
 }
 
 /** Bulk-delete conversation messages — channel stays; bumps ``last_deleted`` on devices. */

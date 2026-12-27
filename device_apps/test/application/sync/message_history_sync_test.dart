@@ -47,6 +47,7 @@ void main() {
         channelsDao: db.channelsDao,
         messagesDao: db.messagesDao,
         attachmentsDao: db.messageAttachmentsDao,
+        requestEmojis: (_) async => {'status': 'ok', 'data': {'emojis': {}}},
         requestHistory: (params) async {
           seenParams.add(Map<String, dynamic>.from(params));
           if (params.containsKey('after')) {
@@ -162,6 +163,7 @@ void main() {
         channelsDao: db.channelsDao,
         messagesDao: db.messagesDao,
         attachmentsDao: db.messageAttachmentsDao,
+        requestEmojis: (_) async => {'status': 'ok', 'data': {'emojis': {}}},
         requestHistory: (params) async => {
           'status': 'ok',
           'data': {
@@ -206,6 +208,7 @@ void main() {
       channelsDao: db.channelsDao,
       messagesDao: db.messagesDao,
       attachmentsDao: db.messageAttachmentsDao,
+      requestEmojis: (_) async => {'status': 'ok', 'data': {'emojis': {}}},
       requestHistory: (params) async {
         seenParams.add(Map<String, dynamic>.from(params));
         return {
@@ -228,6 +231,7 @@ void main() {
       channelsDao: db.channelsDao,
       messagesDao: db.messagesDao,
       attachmentsDao: db.messageAttachmentsDao,
+      requestEmojis: (_) async => {'status': 'ok', 'data': {'emojis': {}}},
       requestHistory: (_) async => {
         'status': 'ok',
         'data': {'messages': <Map<String, dynamic>>[]},
@@ -276,6 +280,7 @@ void main() {
         channelsDao: db.channelsDao,
         messagesDao: db.messagesDao,
         attachmentsDao: db.messageAttachmentsDao,
+        requestEmojis: (_) async => {'status': 'ok', 'data': {'emojis': {}}},
         requestHistory: (_) async => {
           'status': 'ok',
           'data': {

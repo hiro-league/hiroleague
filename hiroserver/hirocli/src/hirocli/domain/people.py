@@ -41,6 +41,7 @@ from pydantic import BaseModel
 
 from .db import db_path, ensure_db
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
+from .reply_ways import way_words
 
 OWNER_ROLE = "owner"
 KID_ROLE = "kid"  # its id stays when the role is renamed
@@ -84,6 +85,8 @@ class Person(BaseModel):
     # Hiro may write to them first (Hiro Row 1 - Mind B): the owner's switch, person by person. Until the owner
     # chooses, an Owner is on and everyone else is off
     hiro_writes_first: bool = False
+    # How Hiro replies to them: same, text, voice, both or random; "" = as the house does (domain/reply_ways.py)
+    replies_with: str = ""
     role_id: str  # the first of role_ids, in the roles' order
     role_ids: list[str] = []  # every role they hold, in the roles' order (Permissions phase 1)
     sign_in: str | None = None  # the admin sign-in name, None = doesn't use the admin
@@ -204,6 +207,7 @@ def _row_to_person(row: sqlite3.Row, role_ids: list[str]) -> Person:
         whatsapp=row["whatsapp"] or "",
         whatsapp_reminders=bool(row["whatsapp_reminders"]),
         hiro_writes_first=OWNER_ROLE in held if chosen is None else bool(chosen),
+        replies_with=row["replies_with"] or "",
         role_id=row["role_id"],
         # A person written by an older release before ensure_db filled person_roles holds their one role.
         role_ids=held,
@@ -428,6 +432,13 @@ def _check_number_free(conn: sqlite3.Connection, number: str, person_id: str | N
         raise PeopleError(f"{row['name']} already has that WhatsApp number.")
 
 
+def _reply_way(way: str) -> str:
+    try:
+        return way_words(way)
+    except ValueError as exc:
+        raise PeopleError(str(exc)) from exc
+
+
 def add_person(
     workspace_path: Path,
     *,
@@ -438,12 +449,14 @@ def add_person(
     whatsapp: str = "",
     whatsapp_reminders: bool = True,
     hiro_writes_first: bool | None = None,
+    replies_with: str = "",
 ) -> Person:
     """A new person with the roles given (``role_ids``), or the one ``role_id`` (an app that knows one role).
     ``hiro_writes_first`` None leaves the owner's switch unchosen: on for an Owner, off for everyone else."""
     name = _clean_name(name)
     calls_them = " ".join((calls_them or "").split())
     number = clean_number(whatsapp)
+    replies_with = _reply_way(replies_with)
     now = _now()
     with _connect(workspace_path) as conn:
         held = _in_role_order(conn, role_ids if role_ids is not None else [role_id])
@@ -455,6 +468,7 @@ def add_person(
             whatsapp=number,
             whatsapp_reminders=whatsapp_reminders,
             hiro_writes_first=OWNER_ROLE in held if hiro_writes_first is None else hiro_writes_first,
+            replies_with=replies_with,
             role_id=held[0],
             role_ids=held,
             created_at=now,
@@ -462,9 +476,9 @@ def add_person(
         )
         conn.execute(
             "INSERT INTO people (person_id, name, calls_them, whatsapp, whatsapp_reminders, hiro_writes_first, "
-            "role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "replies_with, role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (person.person_id, person.name, person.calls_them, person.whatsapp, int(whatsapp_reminders),
-             None if hiro_writes_first is None else int(hiro_writes_first), person.role_id, now, now),
+             None if hiro_writes_first is None else int(hiro_writes_first), replies_with, person.role_id, now, now),
         )
         _set_roles(conn, person.person_id, held)
         conn.commit()
@@ -483,6 +497,7 @@ def update_person(
     whatsapp: str | None = None,
     whatsapp_reminders: bool | None = None,
     hiro_writes_first: bool | None = None,
+    replies_with: str | None = None,
 ) -> Person:
     """Change what is given (None = leave as it is). ``role_ids`` sets every role they hold. ``role_id`` alone (an app
     that knows one role, until phase 5) changes nothing when it is already their first role, and otherwise makes it
@@ -501,6 +516,8 @@ def update_person(
         changes["whatsapp_reminders"] = bool(whatsapp_reminders)
     if hiro_writes_first is not None:
         changes["hiro_writes_first"] = bool(hiro_writes_first)
+    if replies_with is not None:
+        changes["replies_with"] = _reply_way(replies_with)
     wanted = role_ids if role_ids is not None else [role_id] if role_id is not None and role_id != person.role_id else None
     if not changes and wanted is None:
         return person

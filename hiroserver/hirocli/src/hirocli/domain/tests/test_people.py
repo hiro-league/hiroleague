@@ -213,3 +213,24 @@ def test_the_last_sign_in_is_kept_and_names_are_unique(tmp_path: Path) -> None:
     assert session_person(tmp_path, token) is None
     with pytest.raises(PeopleError, match="spaces"):
         give_sign_in(tmp_path, mona.person_id, sign_in="mona h", password="correct horse")
+
+
+def test_how_hiro_replies_to_a_person_is_theirs_and_starts_as_the_houses(tmp_path: Path) -> None:
+    mona = add_person(tmp_path, name="Mona", role_id="adult")
+    assert mona.replies_with == "" == mona.public()["replies_with"]
+    assert update_person(tmp_path, mona.person_id, replies_with="voice").replies_with == "voice"
+    assert update_person(tmp_path, mona.person_id, name="Mona H").replies_with == "voice"  # not named: left as it is
+    assert list_people(tmp_path)[-1].replies_with == "voice"
+    assert update_person(tmp_path, mona.person_id, replies_with="").replies_with == ""
+    assert add_person(tmp_path, name="Sara", role_id="adult", replies_with="both").replies_with == "both"
+    with pytest.raises(PeopleError, match="same, text, voice, both, random"):
+        update_person(tmp_path, mona.person_id, replies_with="song")
+
+
+def test_a_family_list_from_before_the_reply_setting_keeps_everyone(tmp_path: Path) -> None:
+    mona = add_person(tmp_path, name="Mona", role_id="adult", whatsapp="+201112223334")
+    with opened(db_path(tmp_path)) as conn:
+        conn.execute("ALTER TABLE people DROP COLUMN replies_with")
+        conn.commit()
+    db._initialized.discard(str(tmp_path.resolve()))  # as a new process opens it
+    assert list_people(tmp_path) == [mona]

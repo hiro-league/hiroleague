@@ -12,6 +12,7 @@
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
   import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
+  import VoiceStop from '$lib/features/chat-channels/face/VoiceStop.svelte';
   import { faceDock } from '$lib/features/chat-channels/face/face-dock.svelte';
   import { knowledgeEventStream } from '$lib/features/knowledge/shared/knowledge-event-stream.svelte';
   import { liveStatus, type WorkspaceStatusState } from '$lib/live/status.svelte';
@@ -71,6 +72,7 @@
 <!-- min-h-16: the admin's pages pin their sticky headers 4rem from the top (`top-16`), the height this bar had
      in AdminShell; it keeps that height here so they still meet it. -->
 <div class="flex min-h-16 flex-1 items-center justify-end gap-2">
+  <VoiceStop faceShown={chatEngine.selectedCharacterId === 'hiro'} />
   {#if faceDock.mode === 'small' && chatEngine.selectedCharacterId === 'hiro'}
     <!-- mockup (Hiro Row 1 - Body): Hiro's face made small, still live; a click pops it back up, floating. -->
     <button

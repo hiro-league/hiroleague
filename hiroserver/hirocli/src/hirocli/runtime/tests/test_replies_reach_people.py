@@ -224,7 +224,8 @@ async def test_a_reminders_whatsapp_copy_waits_and_goes_when_whatsapp_is_back(ws
     sink = _Sink()
     pipeline = OutboundPipeline(_ctx(ws.path), sink)  # type: ignore[arg-type]
     await _signs_in(pipeline, ws, "whatsapp")
-    assert sink.calls == [{"to": "201000000000", "text": "Dentist at 3 PM"}]
+    # With its id, so WhatsApp's own ids for it are kept on it: a reply to it or an emoji on it finds it
+    assert sink.calls == [{"to": "201000000000", "text": "Dentist at 3 PM", "message_id": "reminder:1:x"}]
     with sqlite3.connect(str(data_db_path(ws.path))) as conn:
         metadata = json.loads(conn.execute("SELECT metadata FROM messages WHERE external_id = 'reminder:1:x'")
                               .fetchone()[0])

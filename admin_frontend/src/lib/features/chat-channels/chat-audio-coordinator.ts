@@ -9,44 +9,6 @@ export const chatAudioPlaybackRate = writable<number>(1);
  * page and in the floating window. */
 export const openVoicePlayer = writable<string | null>(null);
 
-let activeAudio: HTMLAudioElement | null = null;
-
-/** A message's voice is playing: Hiro's face speaks while it does (Hiro Row 1 - Body). */
-export const chatAudioPlaying = writable<boolean>(false);
-
-/** A clip playing, and the message it is the voice of (null when not known). */
-export type ActiveChatClip = { el: HTMLAudioElement; messageId: string | null };
-
-/** The clip playing now, or null: Hiro's face says its message (its words, its feeling) and moves its mouth with it. */
-export const chatAudioActive = writable<ActiveChatClip | null>(null);
-
-/** Pause any other chat clip; call from `play` on each `<audio>`, with the message it is the voice of. */
-export function takeoverChatAudioPlayback(el: HTMLAudioElement, messageId: string | null = null) {
-  if (activeAudio && activeAudio !== el) {
-    try {
-      activeAudio.pause();
-    } catch {
-      /* ignore */
-    }
-  }
-  activeAudio = el;
-  chatAudioPlaying.set(true);
-  chatAudioActive.set({ el, messageId });
-}
-
-export function releaseChatAudioPlayback(el: HTMLAudioElement) {
-  if (activeAudio === el) {
-    activeAudio = null;
-    chatAudioPlaying.set(false);
-    chatAudioActive.set(null);
-  }
-}
-
-/** Stops the clip playing, whichever it is. */
-export function pauseChatAudio() {
-  activeAudio?.pause();
-}
-
 export function cycleChatAudioSpeed() {
   chatAudioPlaybackRate.update((r) => {
     const idx = CHAT_AUDIO_SPEEDS.findIndex((s) => Math.abs(s - r) < 0.001);

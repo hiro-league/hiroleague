@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from hirocli.domain.preferences import VoiceProfile, WorkspacePreferences
+from hirocli.domain.preferences import VOICE_PROMPT, VoiceProfile, WorkspacePreferences
 from hirocli.services import voice
 from hirocli.services.ai_ask import gate
 from hirocli.services.ai_ask.gate import Payer, spending
@@ -21,6 +21,7 @@ from hirocli.services.ai_usage.store import read_rows
 from hirocli.services.voice import audio, engine
 from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.net import VoiceError
+from hirocli.tools.voice import VoiceCatalogTool
 
 GEMINI = {"label": "Hiro's voice", "model": "google:gemini-3.8-flash-tts", "voice": "kore", "style": "Warm."}
 DOOR = {"label": "Door alert", "model": "google:gemini-3.8-flash-lite-tts", "voice": "puck", "voice_label": "Puck"}
@@ -172,6 +173,26 @@ def test_a_paid_clip_is_counted_as_speech_and_a_cached_one_isnt(tmp_path: Path, 
         "speech", "home", "speak", "door", "google", "gemini-3.8-flash-lite-tts",
     )
     assert (row["label"], row["requests"], row["cost"]) == ("Front door", 1, pytest.approx(0.003))  # the cached one added nothing
+
+
+def test_the_voice_is_told_the_profiles_prompt_filled_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    styles: list[str] = []
+
+    async def speak(text: str, *, api_key: str, model: str, voice: str, style: str) -> Speech:
+        styles.append(style)
+        return Speech(_tone(0.2), 24000, 0.2, 0.001, True)
+
+    _fake_google(monkeypatch, 0.001)
+    monkeypatch.setattr(engine.gemini_speech, "speak", speak)
+    for prompt in ("", "# General Style\n{style}\n\n# Feeling\n{feeling}"):
+        profile = VoiceProfile.model_validate({**GEMINI, "prompt": prompt})
+        asyncio.run(engine.speak(tmp_path, profile, "Hi", PAYER, cache_mb=10))  # another prompt is another clip
+    assert styles == ["Warm.", "# General Style\nWarm."]
+
+
+def test_the_catalog_gives_the_prompt_a_profile_starts_with(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("hirocli.tools.voice._workspace", lambda name: ("w", tmp_path))
+    assert VoiceCatalogTool().execute().prompt == VOICE_PROMPT == VoiceProfile.model_validate(GEMINI).prompt
 
 
 def test_an_unpriced_clip_is_marked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

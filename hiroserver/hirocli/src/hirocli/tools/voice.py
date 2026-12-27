@@ -90,6 +90,7 @@ class VoiceCatalogResult:
     tag_groups: dict[str, list[str]] = field(default_factory=dict)
     max_chars: int = 0
     design_languages: list[str] = field(default_factory=list)
+    prompt: str = ""  # the prompt a profile starts with
 
 
 @dataclass
@@ -185,7 +186,7 @@ class VoiceCatalogTool(Tool):
     def execute(self, workspace: str | None = None) -> VoiceCatalogResult:
         from ..domain.credential_store import CredentialStore
         from ..domain.model_catalog import get_model_catalog
-        from ..domain.preferences import VOICE_PROVIDERS
+        from ..domain.preferences import VOICE_PROMPT, VOICE_PROVIDERS
         from ..services.voice.kit import COMMON_TAGS, MAX_CHARS, TAG_GROUPS
 
         wid, path = _workspace(workspace)
@@ -203,6 +204,7 @@ class VoiceCatalogTool(Tool):
             tag_groups={k: list(v) for k, v in TAG_GROUPS.items()},
             max_chars=MAX_CHARS,
             design_languages=list(DESIGN_LANGUAGES),
+            prompt=VOICE_PROMPT,
         )
 
 

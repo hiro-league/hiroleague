@@ -147,6 +147,8 @@ class PersonAddTool(Tool):
                                         required=False),
         "hiro_writes_first": ToolParam(bool, "Hiro may write to them first (default: an Owner yes, anyone else no)",
                                        required=False),
+        "replies_with": ToolParam(str, "How Hiro replies to them: same (as they wrote), text, voice, both, random; "
+                                       "'' = as the house's setting says", required=False),
         "workspace": _WORKSPACE,
     }
 
@@ -158,12 +160,13 @@ class PersonAddTool(Tool):
         whatsapp: str | None = None,
         whatsapp_reminders: bool | None = None,
         hiro_writes_first: bool | None = None,
+        replies_with: str | None = None,
         workspace: str | None = None,
     ) -> PersonResult:
         person = add_person(
             _resolve_path(workspace), name=name, role_ids=role_ids, calls_them=calls_them or "", whatsapp=whatsapp or "",
             whatsapp_reminders=True if whatsapp_reminders is None else whatsapp_reminders,
-            hiro_writes_first=hiro_writes_first,
+            hiro_writes_first=hiro_writes_first, replies_with=replies_with or "",
         )
         return _shown(_resolve_path(workspace), person)
 
@@ -171,8 +174,8 @@ class PersonAddTool(Tool):
 class PersonUpdateTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "person_update"
-    description = ("Change a person's name, what Hiro calls them, roles, WhatsApp number, what reaches them there or "
-                   "whether Hiro may write to them first")
+    description = ("Change a person's name, what Hiro calls them, roles, WhatsApp number, what reaches them there, "
+                   "whether Hiro may write to them first, or how Hiro replies to them")
     params = {
         "person": ToolParam(str, "The person: id, name or sign-in name"),
         "name": ToolParam(str, "New name", required=False),
@@ -181,6 +184,8 @@ class PersonUpdateTool(Tool):
         "whatsapp": ToolParam(str, "WhatsApp number with the country code ('' = none)", required=False),
         "whatsapp_reminders": ToolParam(bool, "Hiro's reminders reach them on WhatsApp too", required=False),
         "hiro_writes_first": ToolParam(bool, "Hiro may write to them first", required=False),
+        "replies_with": ToolParam(str, "How Hiro replies to them: same (as they wrote), text, voice, both, random; "
+                                       "'' = as the house's setting says", required=False),
         "workspace": _WORKSPACE,
     }
 
@@ -193,6 +198,7 @@ class PersonUpdateTool(Tool):
         whatsapp: str | None = None,
         whatsapp_reminders: bool | None = None,
         hiro_writes_first: bool | None = None,
+        replies_with: str | None = None,
         workspace: str | None = None,
     ) -> PersonResult:
         workspace_path = _resolve_path(workspace)
@@ -205,6 +211,7 @@ class PersonUpdateTool(Tool):
             whatsapp=whatsapp,
             whatsapp_reminders=whatsapp_reminders,
             hiro_writes_first=hiro_writes_first,
+            replies_with=replies_with,
         )
         return _shown(workspace_path, updated)
 

@@ -31,6 +31,10 @@ void main() {
         ),
       );
     }
+    // As version 9 had it: no quotes and no emojis
+    for (final column in ['reply_to', 'emojis']) {
+      await before.customStatement('ALTER TABLE messages DROP COLUMN $column');
+    }
     await before.customStatement('PRAGMA user_version = 9');
     await before.close();
 
@@ -45,6 +49,8 @@ void main() {
         'own': ('local-3', 'words of own'),
       },
     );
+    await after.messagesDao.updateEmojis('wake', '{"hiro":"❤️"}');
+    expect((await after.messagesDao.getById('wake'))?.emojis, '{"hiro":"❤️"}');
     await after.close();
   });
 }

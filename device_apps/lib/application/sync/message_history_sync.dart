@@ -12,6 +12,7 @@ import '../../data/local/database/daos/messages_dao.dart';
 import '../../data/local/database/link_card_rows.dart';
 import '../../data/remote/gateway/gateway_contract.dart';
 import '../../domain/models/message/audio_attachment.dart';
+import '../../domain/models/message/message_marks.dart';
 import '../../domain/models/message/message_status.dart';
 
 final _log = Logger.get('MessageHistorySync');
@@ -42,16 +43,19 @@ final class MessageHistorySync {
     required MessagesDao messagesDao,
     required MessageAttachmentsDao attachmentsDao,
     required MessageHistoryRequester requestHistory,
+    required MessageHistoryRequester requestEmojis,
     this.pageLimit = 50,
   }) : _channelsDao = channelsDao,
        _messagesDao = messagesDao,
        _attachmentsDao = attachmentsDao,
-       _requestHistory = requestHistory;
+       _requestHistory = requestHistory,
+       _requestEmojis = requestEmojis;
 
   final ChannelsDao _channelsDao;
   final MessagesDao _messagesDao;
   final MessageAttachmentsDao _attachmentsDao;
   final MessageHistoryRequester _requestHistory;
+  final MessageHistoryRequester _requestEmojis;
   final int pageLimit;
 
   Future<int> syncAllServerBackedChannels() async {
@@ -147,6 +151,7 @@ final class MessageHistorySync {
         externalId: maxCreatedAtId,
       );
     }
+    await _syncEmojis(channel.id, serverId);
 
     _log.info(
       '✅ History sync — ${channel.id} · $messagesCount new, $attachmentsCount attachments',
@@ -160,6 +165,27 @@ final class MessageHistorySync {
       attachments: attachmentsCount,
       pages: pages,
     );
+  }
+
+  /// The history brings new messages only: an emoji put on an older one, or
+  /// taken off it, while this phone was away is read here.
+  Future<void> _syncEmojis(String channelId, int serverId) async {
+    final response = await _requestEmojis({'channel_id': serverId});
+    final data = response['data'];
+    final emojis = data is Map ? data['emojis'] : null;
+    if (emojis is! Map) {
+      _log.warning(
+        'The messages\' emojis could not be read',
+        fields: {'channel_id': channelId, 'error': '${response['error']}'},
+      );
+      return;
+    }
+    for (final MapEntry(:key, :value) in emojis.entries) {
+      await _messagesDao.updateEmojis(
+        key.toString(),
+        jsonEncode(MessageEmojis.read(value).toJson()),
+      );
+    }
   }
 
   Future<_AppliedMessage> _applyMessage(
@@ -206,6 +232,11 @@ final class MessageHistorySync {
     final messageBody = isAudioBubble ? '' : textBody;
     final transcript = isAudioBubble && textBody.isNotEmpty ? textBody : null;
 
+    final metadata = message['metadata'];
+    final replyTo = QuotedMessage.read(
+      metadata is Map ? metadata[MetadataWire.replyTo] : null,
+    );
+
     await _messagesDao.insertMessageOrIgnore(
       MessagesCompanion.insert(
         id: messageId,
@@ -218,6 +249,7 @@ final class MessageHistorySync {
         isOutbound: Value(isOutbound),
         transcript: Value(transcript),
         metadata: const Value(null),
+        replyTo: Value(replyTo == null ? null : jsonEncode(replyTo.toJson())),
       ),
     );
     if (isOutbound) {

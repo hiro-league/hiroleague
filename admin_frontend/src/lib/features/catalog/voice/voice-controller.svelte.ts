@@ -45,6 +45,7 @@ export const fieldsOf = (r: VoiceProfileRow): VoiceProfileFields => ({
   voice: r.voice,
   voice_label: r.voice_label,
   style: r.style,
+  prompt: r.prompt,
   max_cost_day: r.max_cost_day ?? null
 });
 

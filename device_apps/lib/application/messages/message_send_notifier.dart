@@ -10,6 +10,7 @@ import '../../application/gateway/gateway_notifier.dart';
 import '../../application/gateway/gateway_state.dart';
 import '../../application/policy/policy_notifier.dart';
 import '../../core/constants/app_constants.dart';
+import '../../core/constants/app_strings.dart';
 import '../../core/errors/app_exception.dart';
 import '../../core/logging/device_problems.dart';
 import '../../core/utils/blob_id.dart';
@@ -18,6 +19,7 @@ import '../../data/remote/gateway/gateway_contract.dart';
 import '../../data/remote/gateway/unified_message.dart';
 import '../../data/repositories/message_repository_impl.dart';
 import '../../domain/repositories/message_repository.dart';
+import '../../domain/models/message/message_marks.dart';
 import '../../domain/models/message/message_status.dart';
 import '../../domain/services/audio_recording_service.dart';
 import '../../platform/storage/audio_storage_service.dart';
@@ -142,16 +144,13 @@ class MessageSendNotifier extends _$MessageSendNotifier {
     String deviceId,
     AudioStorageService audioStorage,
   ) async {
-    final requestVoiceReply = ref.read(
-      channelVoiceReplyEnabledProvider(kept.channelId),
-    );
     if (kept.contentType == ContentWire.text) {
       return _frame(
         messageId: kept.id,
         channelId: kept.channelId,
         deviceId: deviceId,
         timestamp: kept.timestamp,
-        requestVoiceReply: requestVoiceReply,
+        replyTo: kept.replyTo,
         content: ContentItem(contentType: ContentWire.text, body: kept.body),
       );
     }
@@ -164,7 +163,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
       channelId: kept.channelId,
       deviceId: deviceId,
       timestamp: kept.timestamp,
-      requestVoiceReply: requestVoiceReply,
+      replyTo: kept.replyTo,
       content: _audioItem(
         base64Body: base64Encode(bytes),
         durationMs: audio.durationMs,
@@ -185,8 +184,8 @@ class MessageSendNotifier extends _$MessageSendNotifier {
     required String channelId,
     required String deviceId,
     required DateTime timestamp,
-    required bool requestVoiceReply,
     required ContentItem content,
+    QuotedMessage? replyTo,
   }) {
     return UnifiedMessage(
       routing: MessageRouting(
@@ -197,7 +196,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
         timestamp: timestamp.toUtc().toIso8601String(),
         metadata: {
           MetadataWire.chatChannelId: channelId,
-          if (requestVoiceReply) MetadataWire.requestVoiceReply: true,
+          MetadataWire.replyTo: ?replyTo?.toJson(),
         },
       ),
       content: [content],
@@ -263,6 +262,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
   Future<void> sendText({
     required String channelId,
     required String text,
+    QuotedMessage? replyTo,
   }) async {
     final authState = ref.read(authProvider).value;
     if (authState is! AuthAuthenticated) return;
@@ -275,9 +275,6 @@ class MessageSendNotifier extends _$MessageSendNotifier {
     // async gap in case the provider is rebuilt between awaits (Riverpod v3).
     final repo = ref.read(messageRepositoryProvider);
     final gateway = ref.read(gatewayProvider.notifier);
-    final requestVoiceReply = ref.read(
-      channelVoiceReplyEnabledProvider(channelId),
-    );
 
     // The message's own story: a problem while it is sent carries its id (device_problems.dart).
     await DeviceProblems.inStory(messageId, () async {
@@ -289,6 +286,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
           contentType: ContentWire.text,
           body: text,
           timestamp: now,
+          replyTo: replyTo,
         );
 
         await _sendKept(
@@ -300,7 +298,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
             channelId: channelId,
             deviceId: identity.deviceId,
             timestamp: now,
-            requestVoiceReply: requestVoiceReply,
+            replyTo: replyTo,
             content: ContentItem(contentType: ContentWire.text, body: text),
           ),
         );
@@ -314,6 +312,44 @@ class MessageSendNotifier extends _$MessageSendNotifier {
     });
   }
 
+  /// Puts the person's emoji on a message, or takes it off (empty). It shows
+  /// once the core has it; throws [AppException] with why it doesn't.
+  Future<void> react({
+    required String channelId,
+    required String messageId,
+    required String emoji,
+  }) async {
+    final repo = ref.read(messageRepositoryProvider);
+    final client = ref.read(gatewayProvider.notifier).requestClient;
+    final serverId = await repo.serverChannelId(channelId);
+    if (client == null || serverId == null) {
+      throw const NetworkException(AppStrings.notConnected);
+    }
+    final Map<String, dynamic> answer;
+    try {
+      answer = await client.request(
+        'messages.react',
+        params: {
+          'channel_id': serverId,
+          'message_id': messageId,
+          'emoji': emoji,
+        },
+        idempotent: false,
+      );
+    } catch (e) {
+      _log.warning('An emoji got no answer', fields: {'error': '$e'});
+      throw const NetworkException(AppStrings.notConnected);
+    }
+    final data = answer['data'];
+    if (answer['status'] != 'ok' || data is! Map) {
+      final error = answer['error'];
+      throw GatewayException(
+        error is Map ? '${error['message']}' : AppStrings.errorGeneric,
+      );
+    }
+    await repo.setEmojis(messageId, MessageEmojis.read(data['emojis']));
+  }
+
   /// Records an audio message, persists locally, and sends to the server.
   ///
   /// Inserts an optimistic DB row with [MessageStatus.sending] and sends the
@@ -322,6 +358,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
   Future<void> sendAudio({
     required String channelId,
     required AudioRecordingResult recordingResult,
+    QuotedMessage? replyTo,
   }) async {
     final authState = ref.read(authProvider).value;
     if (authState is! AuthAuthenticated) return;
@@ -336,9 +373,6 @@ class MessageSendNotifier extends _$MessageSendNotifier {
     final audioStorage = ref.read(audioStorageProvider);
     final voiceInputAllowed =
         ref.read(channelCapabilitiesProvider(channelId))?.input.voice ?? true;
-    final requestVoiceReply = ref.read(
-      channelVoiceReplyEnabledProvider(channelId),
-    );
 
     // The message's own story: a problem while it is sent carries its id (device_problems.dart).
     await DeviceProblems.inStory(messageId, () async {
@@ -391,6 +425,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
           body: '',
           metadata: metadataJson,
           timestamp: now,
+          replyTo: replyTo,
         );
         await repo.upsertLocalAudioAttachment(
           messageId: messageId,
@@ -413,7 +448,7 @@ class MessageSendNotifier extends _$MessageSendNotifier {
             channelId: channelId,
             deviceId: identity.deviceId,
             timestamp: now,
-            requestVoiceReply: requestVoiceReply,
+            replyTo: replyTo,
             content: _audioItem(
               base64Body: base64Body,
               durationMs: recordingResult.durationMs,

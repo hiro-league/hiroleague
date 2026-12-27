@@ -80,6 +80,7 @@ from hirocli.domain.features import feature_active
 from hirocli.runtime import first_imports
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
+from hirocli.runtime.emojis import EmojisIn
 from hirocli.runtime.event_handler import EventHandler
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.http_server import app as http_app, run_http_server
@@ -176,6 +177,8 @@ def _wire_runtime(
         event_handler=event_handler,
         request_handler=request_handler,
     )
+    # A person's emoji from a channel, and the ids a channel gave Hiro's messages
+    EmojisIn(ctx, comm_manager.enqueue_outbound).register(event_handler, extension_manager)
     resource_change_broadcaster = ResourceChangeBroadcaster(
         ctx.workspace_path,
         comm_manager.enqueue_outbound,

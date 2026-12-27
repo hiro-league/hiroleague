@@ -1,0 +1,12 @@
+{
+  "_about": "The words of each action that can go with a message, in the order the answer's form lists them. 'meaning': what counts as that action, read by Hiro's mind and by the decision model that pick one. 'voice': how it sounds, told to the voice when the action plays during the words; empty for one a voice can't be told. Read by the core (domain/expression.py); the voice words are shown and changed in the expression editor. How an action moves is the face's (the admin's hiro-face/body/actions.json).",
+  "actions": {
+    "laughing": {"meaning": "laughing out loud at something really funny", "voice": "laughing as you speak"},
+    "crying": {"meaning": "crying at something deeply sad or moving", "voice": "close to tears"},
+    "singing": {"meaning": "singing along: a happy moment, a song, a celebration", "voice": "a sing-song, happy lilt"},
+    "whistling": {"meaning": "whistling a tune: carefree, impressed, or passing the time", "voice": ""},
+    "falls-asleep": {"meaning": "falling asleep: very late, something very dull, or saying good night", "voice": ""},
+    "wakes-up": {"meaning": "waking up: good morning, or coming back after a long quiet", "voice": "just waking up, still a little sleepy"},
+    "play-dead": {"meaning": "playing dead, in fun: a terrible joke, or a pretend defeat", "voice": ""}
+  }
+}

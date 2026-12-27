@@ -394,7 +394,7 @@ class MediaNodes(NodeGroup):
         Sets ``reply_text`` / ``reply_id`` and emits ``graph.reply.completed``
         so downstream subscribers persist and send the fallback the same way
         they handle real LLM replies. ``tts_gate`` then decides whether to
-        voice the apology based on the original ``request_voice_reply`` flag.
+        voice the apology as this reply was to be (``request_voice_reply``).
         """
         inbound_id = state.get("inbound_id", "")
         errs = state.get("errors", []) or []
@@ -441,6 +441,7 @@ class MediaNodes(NodeGroup):
                 "reply_text": reply_text,
                 "reply_id": reply_id,
                 "request_voice_reply": bool(state.get("request_voice_reply", False)),
+                "voice_alone": bool(state.get("voice_alone", False)),
             },
             identity_keys=IDENTITY_PEER_KEYS,
         )

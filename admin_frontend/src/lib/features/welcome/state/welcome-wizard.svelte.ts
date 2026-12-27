@@ -15,6 +15,7 @@ import {
   markWhatsNewSeen,
   saveModelPicks,
   type LinkState,
+  type ModelPicks,
   type ReleaseNotes,
   type SetupItem,
   type SetupValues
@@ -56,6 +57,9 @@ export class WelcomeWizard {
   /** The model picked for each thing Hiro does (null = none, off for now). */
   picks = $state<Picks>({ chat: null, memory: null, listen: null });
   memoryLocked = $state(false);
+  /** The voice picked ('' = off for now), and those there are to pick from. */
+  voice = $state('');
+  voices = $state<ModelPicks['voices']>([]);
   /** What the models' save set, in the core's words. */
   said = $state('');
   readonly hello = new HelloHiro();
@@ -222,6 +226,8 @@ export class WelcomeWizard {
       const picks = await getModelPicks();
       this.picks = { chat: picks.chat, memory: picks.memory, listen: picks.listen };
       this.memoryLocked = picks.memory_locked;
+      this.voice = picks.voice ?? '';
+      this.voices = picks.voices;
       this.at = 'models';
     });
   };
@@ -262,7 +268,9 @@ export class WelcomeWizard {
   saveModels = async () => {
     const chat = this.picks.chat;
     if (!chat) return;
-    const said = await this.saving.run(() => saveModelPicks({ chat, memory: this.picks.memory, listen: this.picks.listen }));
+    const said = await this.saving.run(() =>
+      saveModelPicks({ chat, memory: this.picks.memory, listen: this.picks.listen, voice: this.voice || null })
+    );
     if (!said) return;
     this.said = said.said;
     await adminSession.check(); // nothing needed left: the admin opens past the wizard

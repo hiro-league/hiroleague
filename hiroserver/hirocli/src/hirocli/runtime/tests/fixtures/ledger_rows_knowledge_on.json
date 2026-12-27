@@ -263,11 +263,11 @@
     "cost_usd": "",
     "pricing_version": "",
     "decision_kind": "composed",
-    "decision_detail": "instructionsknowledgememorymemory_groundingskills",
+    "decision_detail": "instructionsoutput_formatknowledgememorymemory_groundingskills",
     "error_code": "",
     "row_kind": "node",
     "input_preview": "knowledge: 1 \u00b7 memories: 0 \u00b7 skills: 2, loaded: none",
-    "output_preview": "blocks: instructions,knowledge,memory,memory_grounding,skills \u00b7 chars=3762",
+    "output_preview": "blocks: instructions,output_format,knowledge,memory,memory_grounding,skills \u00b7 chars=4634",
     "story_id": "",
     "cache_write_5m_tokens": "",
     "cache_write_1h_tokens": ""

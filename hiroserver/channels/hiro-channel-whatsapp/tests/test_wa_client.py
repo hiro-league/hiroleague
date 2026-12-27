@@ -365,10 +365,11 @@ class FakeBridge:
         self.sent: list[dict[str, Any]] = []
         self.error = error
 
-    async def send_for_extension(self, to: str, **kwargs: Any) -> None:
+    async def send_for_extension(self, to: str, **kwargs: Any) -> str:
         if self.error is not None:
             raise self.error
         self.sent.append({"to": to, **kwargs})
+        return "SENT-ID"
 
 
 def test_plugin_call_send_decodes_and_answers(plugin_module):

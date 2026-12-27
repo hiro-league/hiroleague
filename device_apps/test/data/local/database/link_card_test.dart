@@ -153,6 +153,7 @@ void main() {
       channelsDao: db.channelsDao,
       messagesDao: db.messagesDao,
       attachmentsDao: db.messageAttachmentsDao,
+      requestEmojis: (_) async => {'status': 'ok', 'data': {'emojis': {}}},
       requestHistory: (params) async {
         asked.add(params);
         final after = DateTime.tryParse(params['after']?.toString() ?? '');

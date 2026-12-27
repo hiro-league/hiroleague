@@ -5,6 +5,7 @@ import 'package:just_audio/just_audio.dart';
 import '../../../../application/audio/active_audio_notifier.dart';
 import '../../../../core/ui/theme/app_text_styles.dart';
 import '../../../../core/utils/message_formatters.dart';
+import '../../../../core/utils/message_links.dart';
 import '../../../../domain/models/message/audio_attachment.dart';
 import '../../../../domain/models/message/link_card.dart';
 import '../../../../domain/models/message/message.dart';
@@ -12,6 +13,7 @@ import '../../../../domain/models/message/message_status.dart';
 import 'delivery_indicator.dart';
 import 'link_card_view.dart';
 import 'linked_text.dart';
+import 'message_quote.dart';
 
 /// Unified audio message bubble used for both user voice recordings
 /// (with optional expandable transcript) and bot voiced text replies
@@ -24,6 +26,7 @@ class AudioMessageBubble extends ConsumerStatefulWidget {
     this.expandableText,
     this.expandableLabel = '',
     this.card,
+    this.onQuote,
   });
 
   final Message message;
@@ -33,6 +36,9 @@ class AudioMessageBubble extends ConsumerStatefulWidget {
 
   /// The card of the voiced words' first link.
   final LinkCard? card;
+
+  /// Goes to the message it quotes.
+  final VoidCallback? onQuote;
 
   @override
   ConsumerState<AudioMessageBubble> createState() =>
@@ -165,6 +171,10 @@ class _AudioMessageBubbleState extends ConsumerState<AudioMessageBubble>
     final expandText = widget.expandableText;
     final showExpandable =
         expandText != null && expandText.isNotEmpty;
+    // A voice leaves links out: they show under it, until all the words do
+    final links = isOut || _sectionExpanded
+        ? ''
+        : linkLines(expandText ?? '', shown: widget.card?.url);
 
     return Align(
       alignment: isOut ? Alignment.centerRight : Alignment.centerLeft,
@@ -204,6 +214,14 @@ class _AudioMessageBubbleState extends ConsumerState<AudioMessageBubble>
                 ),
                 const SizedBox(height: 4),
               ],
+              if (widget.message.replyTo case final quote?) ...[
+                MessageQuote(
+                  quote: quote,
+                  color: contentColor,
+                  onTap: widget.onQuote,
+                ),
+                const SizedBox(height: 4),
+              ],
               _PlayerRow(
                 isPlaying: _isPlaying,
                 hasSource: widget.audio.isPlayable,
@@ -236,6 +254,15 @@ class _AudioMessageBubbleState extends ConsumerState<AudioMessageBubble>
                   onToggle: () =>
                       setState(() => _sectionExpanded = !_sectionExpanded),
                 ),
+              if (links.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                LinkedText(
+                  links,
+                  style: AppTextStyles.messageBody.copyWith(
+                    color: contentColor,
+                  ),
+                ),
+              ],
               if (widget.card case final card?) ...[
                 const SizedBox(height: 6),
                 LinkCardView(card: card),

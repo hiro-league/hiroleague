@@ -121,7 +121,9 @@ async def test_a_part_down_reaches_the_owners_whatsapp_and_no_chat(
     # Hiro didn't say it: no page that shows the chat lists it, and no device is sent it
     assert channels.handed == [] and _on_pages(ws) == []
     # To the owner's WhatsApp although they chose no reminders there: a part down must reach them
-    assert channels.calls == [{"to": "201000000000", "text": f"System message: {kept['body']}"}]
+    assert channels.calls[0]["message_id"].startswith("part:devices:down:")
+    assert channels.calls == [{"to": "201000000000", "text": f"System message: {kept['body']}",
+                               "message_id": channels.calls[0]["message_id"]}]
     named = [r for r in caplog.records if getattr(r, ATTRIBUTES, {}).get("story.name") == "core.part_state"]
     assert named and getattr(named[0], ATTRIBUTES)["story.title"] == "The devices channel is down, trying every 60 s"
 

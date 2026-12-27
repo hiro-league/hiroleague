@@ -9,6 +9,7 @@ const person = (person_id: string, hiro_writes_first: boolean): Person => ({
   whatsapp: '',
   whatsapp_reminders: true,
   hiro_writes_first,
+  replies_with: '',
   role_id: 'adult',
   role_ids: ['adult'],
   sign_in: null,

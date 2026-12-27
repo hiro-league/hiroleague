@@ -72,20 +72,11 @@ def comm_kind(msg: UnifiedMessage) -> str:
     return str(mt)
 
 
-def routing_requests_voice_reply(metadata: dict[str, Any] | None) -> bool:
-    """True when routing.metadata.request_voice_reply is exactly True (per-message client ask for TTS).
-
-    Matches AgentManager TTS scheduling semantics; used for CHANNEL_MAN inbound lines and tooling.
-    """
-
-    return (metadata or {}).get("request_voice_reply") is True
-
-
 def routing_uses_knowledge(metadata: dict[str, Any] | None) -> bool:
     """True unless routing.metadata.use_knowledge is explicitly False (per-message toggle, default ON).
 
-    Mirrors ``request_voice_reply`` but defaults on: knowledge augmentation runs for a chat turn
-    unless the client opted out for this message. Absent metadata (older clients) keeps it enabled.
+    Defaults on: knowledge augmentation runs for a chat turn unless the client opted out for this message.
+    Absent metadata (older clients) keeps it enabled.
     """
 
     return (metadata or {}).get("use_knowledge") is not False

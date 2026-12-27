@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE
-from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
+from hiro_channel_sdk.constants import EVENT_TYPE_MESSAGE_EMOJI, MESSAGE_TYPE_EVENT, MESSAGE_TYPE_MESSAGE
+from hiro_channel_sdk.models import ContentItem, EventPayload, MessageRouting, UnifiedMessage
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.sqlite import busy
 
@@ -26,6 +26,7 @@ from ..domain.conversation_channel import (
     _get_channel_by_name,
     _get_default_channel,
 )
+from ..domain.message_marks import REPLY_TO_KEY, find
 from ..domain.server_info import build_channel_list_entries
 from ..domain.workspace import resolve_workspace
 from .base import Tool, ToolParam
@@ -143,9 +144,9 @@ class MessageSendTool(Tool):
         "audio_base64": ToolParam(str, "Base64-encoded audio bytes (browser / admin UI)", required=False),
         "audio_mime_type": ToolParam(str, "e.g. audio/webm, audio/m4a (required with audio)", required=False),
         "audio_duration_ms": ToolParam(int, "Recorded duration in ms (required with audio)", required=False),
-        "request_voice_reply": ToolParam(bool, "Set routing.metadata.request_voice_reply when true", required=False),
         "use_knowledge": ToolParam(bool, "Augment the reply with workspace knowledge (default true)", required=False),
         "disable_tools": ToolParam(bool, "Disable agent tools for this turn (default false)", required=False),
+        "reply_to": ToolParam(str, "The id of an earlier message of the conversation this one replies to", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
         "person_id": ToolParam(str, "The person writing: the admin's signed-in person (default: the owner)", required=False),
     }
@@ -174,17 +175,15 @@ class MessageSendTool(Tool):
         audio_base64: str | None = None,
         audio_mime_type: str | None = None,
         audio_duration_ms: int | None = None,
-        request_voice_reply: bool = False,
         use_knowledge: bool = True,
         disable_tools: bool = False,
+        reply_to: str | None = None,
         person_id: str = "",
     ) -> MessageSendResult:
         """``person_id`` is the writer, handed in by the admin in-process (its signed-in person); "" is the call's
         caller (Ground B phase 11): the owner at this machine writes as the owner, through the control port, which
         refuses a writer; a call that names nobody is refused. Hiro never has this tool, so nobody speaks as someone
         else through it."""
-        from ..runtime.chat_writer import NotAllowed, conversation_for, writer_of  # lazy: tools stay below runtime
-
         rt = getattr(self, "_runtime", None)
         if rt is None:
             raise RuntimeError(
@@ -253,8 +252,6 @@ class MessageSendTool(Tool):
             # from device-originated traffic. Delivery sink is ``routing.channel``.
             "origin": SYNTHETIC_ADMIN_ORIGIN,
         }
-        if request_voice_reply:
-            meta["request_voice_reply"] = True
         # Default-on per-message toggle: set explicitly only on opt-out so the wire carries the
         # intent; absent metadata is treated as enabled by ``routing_uses_knowledge``.
         if not use_knowledge:
@@ -263,6 +260,8 @@ class MessageSendTool(Tool):
         # intent; absent metadata is treated as tools-enabled by ``routing_tools_enabled``.
         if disable_tools:
             meta["disable_tools"] = True
+        if reply_to:
+            meta[REPLY_TO_KEY] = reply_to  # the core's inbound check puts the message's own words beside it
 
         msg_id = str(uuid.uuid4())
         envelope = UnifiedMessage(
@@ -282,20 +281,10 @@ class MessageSendTool(Tool):
 
         # Permissions phase 3: a turn is its writer's, in a conversation of their own. Said here in words; the core's
         # inbound check refuses it again.
-        if not person_id:
-            # Ground B phase 11: the writer is the call's caller (the owner at this machine: the owner), never an
-            # owner filled in for a call that names nobody
-            from ..domain.callers import NoCaller, person_of, require
-
-            try:
-                person_id = person_of(resolved_workspace_path, require("Sending a message"), "Sending a message")
-            except NoCaller as exc:
-                raise ValueError(f"Not sent: {exc.words}") from exc
         try:
-            writer = await asyncio.to_thread(writer_of, resolved_workspace_path, envelope, person_id=person_id)
-            await asyncio.to_thread(conversation_for, resolved_workspace_path, envelope, writer)
-        except NotAllowed as exc:
-            raise ValueError(f"Not sent: {exc.reason}.") from exc
+            person_id = await _writer(resolved_workspace_path, envelope, person_id, "Sending a message")
+            if reply_to and await asyncio.to_thread(find, resolved_workspace_path, channel_id, reply_to) is None:
+                raise ValueError("Not sent: the message it replies to isn't in this chat.")
         except sqlite3.OperationalError as exc:
             if not busy(exc):
                 raise
@@ -308,6 +297,81 @@ class MessageSendTool(Tool):
             # "sent" for a message that was dropped.
             raise ValueError(_NOT_TAKEN_IN)
         return MessageSendResult(message_id=msg_id, channel_id=channel_id)
+
+
+@dataclass
+class MessageReactResult:
+    emojis: dict[str, str] = field(default_factory=dict)
+
+
+class MessageReactTool(Tool):
+    """Put a person's emoji on a message of their own conversation (live server only): the owner's, or the admin's
+    signed-in person's, held to the same rule as a message of theirs."""
+
+    runtime = True
+    name = "message_react"
+    description = (
+        "Put an emoji on a message in one of the owner's own conversation channels, or take it off. "
+        "Requires the Hiro workspace server to be running (in-process ToolRegistry runtime)."
+    )
+    params = {
+        "channel_id": ToolParam(int, "Conversation channel id"),
+        "message_id": ToolParam(str, "The message's id, as message_send answered it or message_history lists it"),
+        "emoji": ToolParam(str, 'One emoji, which replaces the one there; "" takes it off', required=False),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+        "person_id": ToolParam(str, "Whose emoji it is: the admin's signed-in person (default: the owner)", required=False),
+    }
+    # As message_send: whoever calls it names the writer, so Hiro never gets it
+    surfaces = frozenset({"cli", "http"})
+    writer_param = "person_id"
+
+    def attach_runtime(self, ctx: Any) -> None:
+        self._runtime = ctx
+
+    def execute(self, **kwargs: Any) -> MessageReactResult:
+        raise RuntimeError("message_react is async-only — use POST /invoke on the Hiro server.")
+
+    async def execute_async(self, channel_id: int, message_id: str, emoji: str = "", workspace: str | None = None, *,
+                            person_id: str = "") -> MessageReactResult:
+        from ..runtime.emojis import persons_emoji  # lazy: tools stay below runtime
+
+        rt = getattr(self, "_runtime", None)
+        if rt is None:
+            raise RuntimeError("message_react has no runtime context — register tools with ToolRegistry(runtime=…).")
+        path = rt.comm_manager.ctx.workspace_path.resolve()
+        if await asyncio.to_thread(_get_channel_by_id, path, channel_id) is None:
+            raise ValueError(f"Conversation channel id {channel_id} not found.")
+        named = UnifiedMessage(message_type=MESSAGE_TYPE_EVENT, event=EventPayload(
+            type=EVENT_TYPE_MESSAGE_EMOJI, ref_id=message_id), routing=MessageRouting(
+            channel=MANDATORY_CHANNEL_NAME, direction="inbound", sender_id=SYNTHETIC_ADMIN_SENDER_ID,
+            metadata={"chat_channel_id": wire_chat_channel_id(channel_id)}))
+        try:
+            await _writer(path, named, person_id, "Reacting to a message")
+            emojis = await persons_emoji(rt.comm_manager.ctx, channel_id, message_id, emoji)
+        except sqlite3.OperationalError as exc:
+            if not busy(exc):
+                raise
+            raise ValueError("Not saved: Hiro is busy right now. Try again in a moment.") from exc
+        return MessageReactResult(emojis=emojis)
+
+
+async def _writer(workspace_path: Path, envelope: UnifiedMessage, person_id: str, doing: str) -> str:
+    """Who writes ``envelope``, checked in words: the person named, or the call's own caller for none (Ground B phase
+    11: never an owner filled in for a call that names nobody). They may talk to Hiro, and the conversation is theirs."""
+    from ..domain.callers import NoCaller, person_of, require
+    from ..runtime.chat_writer import NotAllowed, conversation_for, writer_of  # lazy: tools stay below runtime
+
+    if not person_id:
+        try:
+            person_id = person_of(workspace_path, require(doing), doing)
+        except NoCaller as exc:
+            raise ValueError(f"Not sent: {exc.words}") from exc
+    try:
+        writer = await asyncio.to_thread(writer_of, workspace_path, envelope, person_id=person_id)
+        await asyncio.to_thread(conversation_for, workspace_path, envelope, writer)
+    except NotAllowed as exc:
+        raise ValueError(f"Not sent: {exc.reason}.") from exc
+    return person_id
 
 
 class ConversationChannelListTool(Tool):

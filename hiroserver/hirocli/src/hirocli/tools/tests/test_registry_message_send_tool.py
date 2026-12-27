@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,7 +13,7 @@ import pytest
 
 from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.sqlite import Busy
-from hirocli.domain.data_store import ensure_data_db
+from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.conversation_channel import (
     CHAT_CHANNEL_LOCAL_ID_PREFIX,
     create_channel,
@@ -22,6 +23,7 @@ from hirocli.tools.base import Tool, ToolParam
 from hirocli.tools.conversation import (
     SYNTHETIC_ADMIN_ORIGIN,
     SYNTHETIC_ADMIN_SENDER_ID,
+    MessageReactTool,
     MessageSendResult,
     MessageSendTool,
 )
@@ -48,9 +50,13 @@ class FakeCommManager:
     """Minimal stand-in — ``MessageSendTool`` only needs ``ctx.workspace_path`` and ``receive()``."""
 
     def __init__(self, workspace_path: Path, *, takes_in: bool = True) -> None:
-        self.ctx = SimpleNamespace(workspace_path=workspace_path)
+        self.told: list[tuple[str, dict[str, str]]] = []  # what the person's phones hear of a message's emojis
+        self.ctx = SimpleNamespace(workspace_path=workspace_path, send_lines=SimpleNamespace(enqueue=self._to_phones))
         self.calls: list[dict[str, Any]] = []
         self._takes_in = takes_in
+
+    async def _to_phones(self, msg: Any) -> None:
+        self.told.append((msg.event.ref_id, msg.event.data["emojis"]))
 
     async def receive(
         self,
@@ -275,3 +281,59 @@ async def test_a_registry_call_that_names_nobody_is_refused() -> None:
     finally:
         _CURRENT.reset(token)
     assert refused.value.reason == "no_caller"
+
+
+# -- replying to a message, and an emoji on one ----------------------------------------------------------------------
+
+
+async def _chat_with_a_message(tmp_path: Path, name: str) -> int:
+    from hirocli.domain.message_store import save_message
+
+    ensure_data_db(tmp_path)
+    ch = create_channel(tmp_path, name=name, character_id="c7")
+    await save_message(tmp_path, external_id=f"h-{name}", channel_id=ch.id, sender_type="agent", sender_id="server",
+                       content_type="text", body="The bakery opens at eight.", metadata={})
+    return int(ch.id)
+
+
+@pytest.mark.asyncio
+async def test_a_message_can_reply_to_an_earlier_one_of_its_own_chat(tmp_path: Path) -> None:
+    chat, other = await _chat_with_a_message(tmp_path, "one"), await _chat_with_a_message(tmp_path, "two")
+    fake = FakeCommManager(tmp_path)
+    tool = MessageSendTool()
+    tool.attach_runtime(RuntimeContext(comm_manager=fake, loop=asyncio.get_running_loop()))
+    await tool.execute_async(chat, text="Which one?", reply_to="h-one")
+    assert fake.calls[0]["data"]["routing"]["metadata"]["reply_to"] == "h-one"
+    with pytest.raises(ValueError, match="Not sent: the message it replies to isn't in this chat"):
+        await tool.execute_async(other, text="Which one?", reply_to="h-one")
+    assert len(fake.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_an_emoji_is_put_replaced_and_taken_off_and_anything_else_is_refused(tmp_path: Path) -> None:
+    chat, other = await _chat_with_a_message(tmp_path, "one"), await _chat_with_a_message(tmp_path, "two")
+    tool = MessageReactTool()
+    fake = FakeCommManager(tmp_path)
+    tool.attach_runtime(RuntimeContext(comm_manager=fake, loop=asyncio.get_running_loop()))
+    assert (await tool.execute_async(chat, "h-one", "❤️")).emojis == {"person": "❤️"}
+    assert (await tool.execute_async(chat, "h-one", "😂")).emojis == {"person": "😂"}
+    with pytest.raises(ValueError, match="Pick one emoji"):
+        await tool.execute_async(chat, "h-one", "nice")
+    with pytest.raises(ValueError, match="isn't in this chat"):
+        await tool.execute_async(other, "h-one", "😂")
+    assert (await tool.execute_async(chat, "h-one", "")).emojis == {}
+    assert fake.told == [("h-one", {"person": "❤️"}), ("h-one", {"person": "😂"}), ("h-one", {})]
+
+
+@pytest.mark.asyncio
+async def test_a_person_puts_no_emoji_in_anothers_chat(tmp_path: Path) -> None:
+    from hirocli.domain.people import add_person
+
+    chat = await _chat_with_a_message(tmp_path, "one")
+    kid = add_person(tmp_path, name="Dina", role_id="adult").person_id
+    tool = MessageReactTool()
+    tool.attach_runtime(RuntimeContext(comm_manager=FakeCommManager(tmp_path), loop=asyncio.get_running_loop()))
+    with pytest.raises(ValueError, match="^Not s"):
+        await tool.execute_async(chat, "h-one", "😂", person_id=kid)
+    with sqlite3.connect(data_db_path(tmp_path)) as conn:
+        assert "emojis" not in str(conn.execute("SELECT metadata FROM messages").fetchall())

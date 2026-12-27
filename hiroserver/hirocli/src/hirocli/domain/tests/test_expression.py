@@ -22,11 +22,13 @@ from hirocli.domain.expression import (
     FEELINGS,
     STRIP_SIGNS,
     STRIP_WORDS,
+    Answer,
+    FEELING_FIELDS,
     ReplyForm,
     WordedForm,
     expression_in,
     expression_of,
-    read_reply,
+    read_answer,
     says_nothing,
     switched,
 )
@@ -78,27 +80,64 @@ def test_a_kept_expression_reads_back_from_a_messages_metadata() -> None:
 
 def test_a_reply_in_its_form_is_its_words_and_its_feeling() -> None:
     text = '{"reply": "Well done, Joe!", "feeling": "happy", "strength": 0.8}'
-    assert read_reply(text) == ("Well done, Joe!", {"feeling": "happy", "strength": 0.8, "by": "mind"})
+    assert read_answer(text) == Answer("Well done, Joe!", expression={"feeling": "happy", "strength": 0.8, "by": "mind"})
 
 
 def test_a_reply_wrapped_in_a_code_fence_still_reads() -> None:
     text = '```json\n{"reply": "Line one.\\nLine two.", "feeling": "concerned", "strength": 0.5}\n```'
-    assert read_reply(text) == ("Line one.\nLine two.", {"feeling": "concerned", "strength": 0.5, "by": "mind"})
+    assert read_answer(text) == Answer("Line one.\nLine two.",
+                                       expression={"feeling": "concerned", "strength": 0.5, "by": "mind"})
 
 
 def test_a_reply_with_a_feeling_outside_the_list_keeps_its_words_and_no_feeling() -> None:
-    assert read_reply('{"reply": "Hmm.", "feeling": "jealous", "strength": 0.3}') == ("Hmm.", None)
+    assert read_answer('{"reply": "Hmm.", "feeling": "jealous", "strength": 0.3}') == Answer("Hmm.")
 
 
 @pytest.mark.parametrize("text", [
     "Just plain words.",
     "Plain words with {braces} in them.",
     '{"words": "the wrong field"}',
-    '{"reply": "", "feeling": "happy"}',
     '["a", "list"]',
 ])
 def test_an_answer_that_isnt_the_form_goes_as_plain_words_with_no_feeling(text: str) -> None:
-    assert read_reply(text) == (text, None)
+    assert read_answer(text) == Answer(text, in_form=False)
+
+
+def test_the_form_asks_for_the_reply_the_emoji_and_the_quote_in_the_agreed_words() -> None:
+    fields = ReplyForm.model_fields
+    assert list(fields) == ["reply", "emoji", "quote", *FEELING_FIELDS]
+    assert [fields[name].description for name in ("reply", "emoji", "quote")] == [
+        "Your reply to {name}, exactly as {name} reads it; empty when the emoji says it all",
+        "The emoji you put on {name}'s message; empty when you put none",
+        "The earlier message your reply goes back to, so {name} sees which one you mean: a few words of it, exactly as "
+        "they stand in the conversation; empty when there is none"]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ('{"reply": "Ha!", "emoji": "😂", "quote": "the duck"}', Answer("Ha!", "😂", "the duck")),
+    ('{"reply": "", "emoji": "❤️", "quote": ""}', Answer(emoji="❤️")),
+    ('{"emoji": "👍"}', Answer(emoji="👍")),
+    ('{"reply": null, "emoji": null}', Answer()),
+    ('{"reply": "Yes.", "emoji": "nice one"}', Answer("Yes.")),  # words where an emoji belongs
+    ('{"reply": "Yes.", "emoji": "😂😂"}', Answer("Yes.")),
+    ('Here it is:\n{"reply": "Yes.", "emoji": "", "quote": ""}\nDone.', Answer("Yes.")),
+    ('{"reply": "", "emoji": ""}\n{"reply": "Yes.", "emoji": ""}', Answer("Yes.")),  # written twice
+])
+def test_an_answer_in_its_form_is_its_words_its_emoji_and_its_quote(text: str, expected: Answer) -> None:
+    assert read_answer(text) == expected
+
+
+@pytest.mark.parametrize(("text", "words", "emoji"), [
+    ('{"reply": "She said "no way" and left.", "emoji": "😂", "quote": ""}', 'She said "no way" and left.', "😂"),
+    ('{"reply": "It opens at eight, and', "It opens at eight, and", ""),  # cut off inside the words
+    ('{"reply": "It opens at eight.", "emo', "It opens at eight.", ""),  # cut off inside the next field's name
+    ('{"reply": "It opens at eight.", "emoji": "', "It opens at eight.", ""),
+    ('```json\n{"reply": "Line one.\\nHe said "hi".", "emoji": ""}\n```', 'Line one.\nHe said "hi".', ""),
+    ('{"reply": "Ha \\ud83d\\ude02 "so" funny", "emoji": ""}', 'Ha 😂 "so" funny', ""),
+])
+def test_a_broken_form_is_mended_and_never_reaches_the_person_as_a_form(text: str, words: str, emoji: str) -> None:
+    answer = read_answer(text)
+    assert (answer.words, answer.emoji, answer.mended) == (words, emoji, True)
 
 
 # The face's own signs file, in the admin (hiro-face/body): what each sign looks like is the body's
@@ -127,8 +166,9 @@ def test_a_sign_of_the_standard_rides_with_the_feeling_and_any_other_is_left_out
 
 
 def test_a_reply_in_its_form_reads_its_sign_and_a_kept_one_reads_back() -> None:
-    words, expression = read_reply('{"reply": "No way!", "feeling": "amazed", "strength": 0.9, "strip": "wow"}')
-    assert words == "No way!" and expression["strip"] == "wow"
+    answer = read_answer('{"reply": "No way!", "feeling": "amazed", "strength": 0.9, "strip": "wow"}')
+    expression = answer.expression
+    assert answer.words == "No way!" and expression is not None and expression["strip"] == "wow"
     assert expression_in({EXPRESSION_KEY: expression}) == expression
 
 
@@ -168,16 +208,18 @@ def test_an_action_of_the_standard_rides_with_the_feeling_with_when_it_plays() -
 
 
 def test_a_reply_in_its_form_reads_its_action_and_a_kept_one_reads_back() -> None:
-    words, expression = read_reply('{"reply": "Ha! Outstanding in his field.", "feeling": "amused", "strength": 1, '
-                                   '"action": "laughing", "action_when": "after"}')
-    assert words == "Ha! Outstanding in his field."
+    answer = read_answer('{"reply": "Ha! Outstanding in his field.", "feeling": "amused", "strength": 1, '
+                         '"action": "laughing", "action_when": "after"}')
+    expression = answer.expression
+    assert answer.words == "Ha! Outstanding in his field." and expression is not None
     assert expression["action"] == {"name": "laughing", "when": "after"}
     assert expression_in({EXPRESSION_KEY: expression}) == expression
 
 
 def test_a_replys_action_named_before_its_words_plays_during_them() -> None:
-    _, expression = read_reply('{"reply": "Ha!", "feeling": "amused", "action": "laughing", "action_when": "before"}')
-    assert expression["action"]["when"] == "during"
+    expression = read_answer(
+        '{"reply": "Ha!", "feeling": "amused", "action": "laughing", "action_when": "before"}').expression
+    assert expression is not None and expression["action"]["when"] == "during"
 
 
 def test_a_replys_feeling_is_how_hiro_feels_as_it_answers_and_the_meanings_come_from_the_file() -> None:
@@ -221,5 +263,6 @@ def test_sleeping_and_playing_dead_come_after_the_words_and_a_reactions_while_hi
 
 def test_an_answer_with_no_words_for_the_person_is_told_from_one_with_some() -> None:
     assert says_nothing("") and says_nothing("  \n") and says_nothing('{"reply": " ", "feeling": "happy"}')
+    assert says_nothing('{"reply": "", "emoji": ""}') and not says_nothing('{"reply": "", "emoji": "😂"}')
     assert not says_nothing("Hello") and not says_nothing('{"reply": "Hello", "feeling": "happy"}')
     assert not says_nothing('{"speak": false}')  # a wake's decision to stay quiet is an answer

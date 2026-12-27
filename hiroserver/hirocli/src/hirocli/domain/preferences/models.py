@@ -77,6 +77,7 @@ from .models_search import (
 )
 from .models_voice import (
     VOICE_PROFILE_ID,
+    VOICE_PROMPT,
     VOICE_PROVIDERS,
     VoicePreferences,
     VoiceProfile,
@@ -151,6 +152,7 @@ __all__ = [
     "AI_LOCAL_SERVER_KINDS",
     "AI_MAX_FALLBACKS",
     "VOICE_PROFILE_ID",
+    "VOICE_PROMPT",
     "VOICE_PROVIDERS",
     "VoicePreferences",
     "VoiceProfile",

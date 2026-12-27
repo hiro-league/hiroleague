@@ -60,7 +60,10 @@
       "written": true,
       "user_text": "hello from audio",
       "request_voice_reply": false,
-      "knowledge_sources": []
+      "voice_alone": false,
+      "knowledge_sources": [],
+      "emoji": "",
+      "quote": ""
     }
   },
   {

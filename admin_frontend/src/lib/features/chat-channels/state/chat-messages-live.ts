@@ -59,6 +59,12 @@ export function answersOneOf(message: ChatHistoryMessage, ids: ReadonlySet<strin
   return to !== null && ids.has(to);
 }
 
+/** True when this is the message waited for and Hiro answered it with an emoji alone: its turn is over, and no reply
+ *  comes. An emoji that comes before the reply doesn't end the turn, so the reply is still waited for. */
+export function answeredByEmoji(message: ChatHistoryMessage, awaiting: string | null): boolean {
+  return message.id === awaiting && !!message.metadata?.emojis?.hiro && message.metadata.agent?.status === 'completed';
+}
+
 /** True while Hiro asks again for this message's reply, after an answer came back empty or a model failed: the core
  *  keeps the turn's step on the row of the message it answers. */
 export function tryingAgain(messages: ChatHistoryMessage[], awaiting: string | null): boolean {
@@ -82,14 +88,14 @@ const turnOver = (message: ChatHistoryMessage) =>
 /**
  * Id of the reply whose voice is being made: the newest reply to a message still waiting for one that has text but no
  * audio yet (so the UI can show a "synthesizing voice" affordance on it). Null when nothing is pending/matches, or when
- * the turn ended with no voice (it couldn't be made).
+ * the reply goes with no voice, or the turn ended with none (it couldn't be made).
  */
 export function agentVoiceGeneratingId(
   messages: ChatHistoryMessage[],
   pending: ReadonlySet<string>
 ): string | null {
   const reply = messages.findLast((m) => answersOneOf(m, pending) && messageHasText(m) && !messageHasAudio(m));
-  return reply && !turnOver(reply) ? reply.id : null;
+  return reply && reply.metadata?.agent?.speaks !== false && !turnOver(reply) ? reply.id : null;
 }
 
 /**

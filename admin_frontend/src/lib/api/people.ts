@@ -1,4 +1,5 @@
 import { base } from '$app/paths';
+import type { ReplyWay } from '$lib/format/reply-ways';
 import { apiRequest } from './client';
 
 /** A person in the family list (Phase 6). */
@@ -13,6 +14,8 @@ export type Person = {
   whatsapp_reminders: boolean;
   /** Hiro may write to them first: the owner's switch. Until the owner chooses, an Owner is on, anyone else off. */
   hiro_writes_first: boolean;
+  /** How Hiro replies to them; "" = as the house. */
+  replies_with: ReplyWay | '';
   /** The first of role_ids, in the roles' order: what an app that knows one role reads. */
   role_id: string;
   /** Every role they hold, in the roles' order (Owner first); their rights add up. */
@@ -46,6 +49,7 @@ export type PersonFields = {
   whatsapp_reminders: boolean;
   /** Left out when adding a person: the owner hasn't chosen yet. */
   hiro_writes_first?: boolean;
+  replies_with: ReplyWay | '';
 };
 
 export async function listPeople() {

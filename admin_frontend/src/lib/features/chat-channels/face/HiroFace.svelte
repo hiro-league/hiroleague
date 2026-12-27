@@ -6,7 +6,8 @@
   // within a range. Its buttons sit on a see-through bar, and the head is drawn below it. Docked, it lies over the
   // chat window's top or the chat page's card; made small, it is a live icon in the top bar, which pops it back up.
   // Full screen and back from any of them. The strip on top of the head says what Hiro is doing, and a reply's words
-  // show under the head as a film's subtitles, one sentence at a time.
+  // show under the head as a film's subtitles, one sentence at a time. While a message is said it can be paused (its
+  // voice) and stopped here, whatever page is open.
   // Built from: a new piece (closest: a picture-in-picture window); shadcn's Button.
   import { onMount } from 'svelte';
   import { fade } from 'svelte/transition';
@@ -16,8 +17,11 @@
     Minus,
     MoveDiagonal2,
     PanelTop,
+    Pause,
     PictureInPicture2,
+    Play,
     RotateCcw,
+    Square,
     SquareDashed,
     Wallpaper
   } from '@lucide/svelte';
@@ -25,6 +29,7 @@
   import { Button } from '$kit/components/ui/button/index.js';
   import { mountFace } from '$lib/features/hiro-face/body/mount.js';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
+  import { voicePlayer } from '$lib/features/chat-channels/voice-player.svelte';
   import { cn } from '$lib/utils';
   import { stripText } from './face-doing';
   import { createFaceDriver } from './face-driver.svelte';
@@ -282,6 +287,9 @@
   }
 
   const iconButton = $derived(cn('text-white/70 hover:bg-white/10 hover:text-white', narrow ? 'size-5' : 'size-7'));
+  const playButton = $derived(
+    cn('rounded-full bg-black/45 text-white/80 backdrop-blur-sm hover:bg-black/65 hover:text-white', where === 'full' ? 'size-9' : 'size-7')
+  );
 </script>
 
 <svelte:window
@@ -317,8 +325,8 @@
       class="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-center px-2 text-center"
       style="height:{subtitleRoom}px"
     >
-      {#key driver.subtitle?.n}
-        {#if driver.subtitle}
+      {#key driver.words.subtitle?.n}
+        {#if driver.words.subtitle}
           <!-- Each word lights as it is said (an estimate from its syllables, or the voice's length): the words still to
                come are dimmer, the one being said is amber. dir="auto" keeps Arabic right to left. -->
           <p
@@ -327,11 +335,11 @@
             class="line-clamp-2 leading-tight font-semibold text-white [text-shadow:0_0_2px_#000,0_0_4px_#000,0_1px_3px_#000]"
             style="font-size:{subtitlePx}px"
           >
-            {#each driver.subtitle.words as w, i (i)}
+            {#each driver.words.subtitle.words as w, i (i)}
               <span
                 class={cn(
                   'transition-colors duration-100',
-                  i === driver.word ? 'text-amber-300' : i > driver.word && 'text-white/55'
+                  i === driver.words.word ? 'text-amber-300' : i > driver.words.word && 'text-white/55'
                 )}>{w.text}</span
               >{' '}
             {/each}
@@ -339,6 +347,26 @@
         {/if}
       {/key}
     </div>
+    {#if driver.saying}
+      <!-- Always there while something is said, with no mouse over the face: a phone has none -->
+      <div class="absolute top-10 right-1.5 flex gap-1" role="group" aria-label="What Hiro is saying">
+        {#if voicePlayer.current?.hiro}
+          <Button
+            variant="ghost"
+            size="icon"
+            class={playButton}
+            title={voicePlayer.playing ? 'Pause' : 'Play'}
+            aria-label={voicePlayer.playing ? 'Pause' : 'Play'}
+            onclick={() => (voicePlayer.playing ? voicePlayer.pause() : voicePlayer.resume())}
+          >
+            {#if voicePlayer.playing}<Pause size={14} fill="currentColor" />{:else}<Play size={14} fill="currentColor" />{/if}
+          </Button>
+        {/if}
+        <Button variant="ghost" size="icon" class={playButton} title="Stop" aria-label="Stop" onclick={() => driver.stop()}>
+          <Square size={12} fill="currentColor" />
+        </Button>
+      </div>
+    {/if}
     <!-- The buttons, on a see-through bar over the top of the face; the head is drawn below it. The bar shows only
          while the mouse is over the face (or a key moves to one of its buttons), and hides again the moment the mouse
          leaves, even after a click. -->

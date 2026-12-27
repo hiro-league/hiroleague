@@ -3,7 +3,7 @@
    * Voice profile editor (Phase 7b): everything HomeHiro's TTS editor had, shaped like the core's AI
    * profile editor — Name; a Model group with the admin's shared provider → model picker (the catalog's
    * speech models: Gemini's, the one voice provider); the Voice (Gemini's studio voices, voice library and our own
-   * voices, each with a sample); the speaking style; and Try it on the right. A profile whose designed voice Google no longer has says so. Designing a voice happens inside
+   * voices, each with a sample); the speaking style; the prompt it goes in; and Try it on the right. A profile whose designed voice Google no longer has says so. Designing a voice happens inside
    * the Voice section (My voices), as in HomeHiro. Saved through the preferences API (`voice.profiles`).
    */
   import { untrack } from 'svelte';
@@ -54,6 +54,7 @@
     voice: 'kore',
     voice_label: 'Kore',
     style: '',
+    prompt: '',
     max_cost_day: DAILY_LIMIT_DEFAULT
   };
   // The profile being edited. UI kit step 5, rule 1 (every editor with Save asks before its changes are lost):
@@ -86,7 +87,7 @@
       ? fieldsOf(profile)
       : copyOf
         ? { ...fieldsOf(copyOf), label: `${copyOf.label} (copy)` }
-        : { ...NEW };
+        : { ...NEW, prompt: untrack(() => ctrl.catalog?.prompt ?? '') };
     // Built from `next`, not by reading the draft back: reading it here made the effect re-run on every edit.
     untrack(() => {
       form.load(next, true);
@@ -176,6 +177,15 @@
 
         <Field label="Speaking style" for="{uid}-style" hint="Tone, pace, accent and emotion, in plain words. It is never read aloud.">
           <Textarea id="{uid}-style" rows={3} bind:value={d.style} maxlength={2000} placeholder="e.g. Warm and calm, medium pace, a slight smile in the voice." />
+        </Field>
+
+        <Field
+          label="Prompt"
+          for="{uid}-prompt"
+          hint={'{feeling} and {action} come from the reply. A feeling takes the place of {style}.'}
+          onreset={ctrl.catalog && d.prompt !== ctrl.catalog.prompt ? () => (d.prompt = ctrl.catalog?.prompt ?? d.prompt) : undefined}
+        >
+          <Textarea id="{uid}-prompt" rows={14} bind:value={d.prompt} maxlength={4000} class="font-mono text-xs" />
         </Field>
 
         <DailyLimitField id="{uid}-cost" bind:value={d.max_cost_day} hint="Past it, this profile's clips are refused until midnight." />

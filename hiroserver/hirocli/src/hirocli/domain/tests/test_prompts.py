@@ -143,7 +143,12 @@ def test_the_reply_instructions_keep_each_persons_chats_theirs_and_reply_under_r
     text = p.DEFAULT_CHAT_INSTRUCTIONS.replace("\r\n", "\n")
     assert "## Answering" not in text
     assert ("## Replying\n\n- **{name} leads:** when {name} asks something or chooses what to talk about, that is what "
-            "matters to {name} now: reply to it.\n\n{manners}\n\n## Using what you are given\n") in text
+            "matters to {name} now: reply to it.\n"
+            "- **An emoji on {name}'s message:** you can put one there, the way friends do when a message touches them, "
+            "beside your reply or in its place. In its place fits a message that only closes the talk, for example a "
+            "thanks, an okay or a laugh: more words would open it again. What {name} asks, tells you or feels gets your "
+            "words. Most messages get no emoji, so one means something. The conversation shows the ones you put."
+            "\n\n{manners}\n\n## Using what you are given\n") in text
     manners = p.DEFAULT_MANNERS_PROMPT.replace("\r\n", "\n")
     assert manners.startswith("## Manners\n\n") and manners.rstrip("\n").splitlines()[-1] == (
         "- **What each person tells you stays with that person:** you talk with the others in {name}'s house too, "

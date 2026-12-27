@@ -2,11 +2,12 @@
   // The wizard's models screen: a provider and a model for each thing Hiro does, with Settings' own picker
   // (SingleModelPicker: the picked model's card, and its dialog with the providers on one side and the provider's
   // models on the other). Each one says how much it is needed (Required, Recommended, Optional) and what it gives or
-  // what you go on without. The picks shown are the core's defaults from the providers chosen on the screen before.
+  // what you go on without; and a voice, when there is one to pick. The picks shown are the core's defaults from the providers chosen on the screen before.
   import { ArrowLeft, ArrowRight } from '@lucide/svelte';
   import { Badge } from '$kit/components/ui/badge/index.js';
   import { Button } from '$kit/components/ui/button/index.js';
   import Feedback from '$kit/ui/feedback.svelte';
+  import PickSelect from '$kit/ui/pick-select.svelte';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import { JOBS, LEVEL_WORD, modelsFor } from '../shared/ai-setup';
   import type { WelcomeWizard } from '../state/welcome-wizard.svelte';
@@ -37,6 +38,27 @@
       {/snippet}
     </SingleModelPicker>
   {/each}
+
+  <!-- A voice is no model: picked by its name, when a provider in use can speak -->
+  {#if wizard.voices.length > 0}
+    <section class="grid gap-3 rounded-md border border-border/70 bg-background/45 p-4">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div class="grid min-w-0 gap-1">
+          <h4 class="font-sans text-base font-semibold text-foreground">Hiro speaks with</h4>
+          <p class="text-sm text-muted-foreground">Hiro answers in voice too. Without it, Hiro writes.</p>
+        </div>
+        <Badge variant="outline" class="shrink-0 text-muted-foreground">{LEVEL_WORD.optional}</Badge>
+      </div>
+      <PickSelect
+        class="h-9 w-full"
+        label="Hiro speaks with"
+        value={wizard.voice}
+        options={[{ value: '', label: 'Off for now: Hiro writes.' }, ...wizard.voices]}
+        disabled={wizard.saving.busy}
+        onchange={(voice) => (wizard.voice = voice)}
+      />
+    </section>
+  {/if}
 
   <Feedback action={wizard.saving} />
 

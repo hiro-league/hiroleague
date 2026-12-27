@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,6 +10,8 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Checkpointer
 
 from hiro_memory.ledger import LedgerSink
+
+from .felt import FeltReplies
 
 if TYPE_CHECKING:
     from ...domain.credential_store import CredentialStore
@@ -40,3 +42,5 @@ class AgentServices:
     # because the recall model is independent of the chat model/character. Lazily created by
     # ``MemoryNodes`` when absent; cleared on memory/providers reload (``_attach_new_memory_service``).
     memory_retrieval_models: "MemoryRetrievalModelCache | None" = None
+    # What each reply expresses, from the one way to speak to the voice that says it
+    felt: FeltReplies = field(default_factory=FeltReplies)

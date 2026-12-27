@@ -28,8 +28,9 @@ def test_build_tts_usage_reads_the_speech_tokens() -> None:
 
 
 def test_build_tts_attachment_and_payload() -> None:
-    speech = Speech(b"", 24000, 1.2, 0.01, True, tokens_in=4, tokens_out=30)
-    built = build_tts_attachment_and_payload(b"\x01\x02", speech, _profile(), "hello", reply_id="reply-1")
+    speech = Speech(b"\x00\x00" * 28800, 24000, 1.5, 0.01, True, tokens_in=4, tokens_out=30)
+    built = build_tts_attachment_and_payload(b"\x01\x02", speech, _profile(), "hello", reply_id="reply-1",
+                                             pieces=[{"text": "hello", "start_ms": 0, "end_ms": 1200}])
 
     assert built.attachment["media_type"] == REPLY_AUDIO_MEDIA_TYPE == "audio/mpeg"
     assert base64.b64decode(built.attachment["audio_b64"]) == b"\x01\x02"
@@ -37,7 +38,9 @@ def test_build_tts_attachment_and_payload() -> None:
     assert built.payload["provider"] == "google"
     assert built.payload["model"] == "gemini-3.8-flash-tts"
     assert built.payload["voice"] == "kore"
-    assert built.payload["duration_ms"] == 1200
+    assert built.payload["duration_ms"] == 1200  # the clip's own length, not the seconds paid for
+    assert built.payload["generated_audio_seconds"] == 1.5
+    assert built.payload["pieces"] == built.attachment["pieces"] == [{"text": "hello", "start_ms": 0, "end_ms": 1200}]
     assert built.payload["input_characters"] == 5
     assert built.payload["input_text_tokens"] == 4
     assert built.payload["output_audio_tokens"] == 30
