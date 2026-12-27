@@ -22,9 +22,10 @@ schedule's list is the go.**
    prints as it prints it (the systems, the areas, the commit, the time, the download size), and `hiro-work lab status`
    when a machine is held: the run would wait for it.
 3. **Wait for his OK.** It covers that list only: a machine, an area or an environment changed means the list again.
-4. **Start it** in a background Bash, its output in a log:
-   `mkdir -p C:/hiro/logs/lab && hiro-work lab run <the same list> > C:/hiro/logs/lab/<run's time>.log 2>&1`. Read the log's first lines once to
-   see it started (the run's id), say so in a line with where Michel watches it live (CodeHiro, Work › Lab, the
+4. **Start it** with its reason, `--why "<a few plain words>"` (what it checks: "the certificate on a Mac"), which
+   names the run in CodeHiro's Test lab, in a background Bash, its output in a log:
+   `mkdir -p C:/hiro/logs/lab && hiro-work lab run <the same list> --why "<reason>" > C:/hiro/logs/lab/<run's time>.log 2>&1`. Read the log's first lines once to
+   see it started (the run's id), say so in a line with where Michel watches it live (CodeHiro, Pipeline › Test lab, the
    run's own page), and don't poll: the Bash says when it ends.
 5. **When it ends:** "The report", below.
 

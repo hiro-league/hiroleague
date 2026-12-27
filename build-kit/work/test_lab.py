@@ -29,6 +29,7 @@ def test_a_run_is_the_fresh_install_test_on_the_machines_named_with_its_flags() 
                                   "mac", "windows-10", "--areas", "install", "--keep", "--wait", "30.0"]
     assert lab.run_command(parse("run", "all", "--fresh", "--env", "2"))[-4:] == ["all", "--areas", "install", "--fresh"]
     assert lab.run_command(parse("run", "mac", "--areas", "all"))[-2:] == ["--areas", "all"]
+    assert lab.run_command(parse("run", "mac", "--why", "https on a Mac"))[-2:] == ["--why", "https on a Mac"]
 
 
 def test_the_lab_reads_the_queue_beside_it() -> None:

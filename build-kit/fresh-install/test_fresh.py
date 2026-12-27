@@ -33,6 +33,13 @@ def test_the_sandbox_maps_the_bundle_read_only_and_the_results_writable_and_runs
     assert root.findtext("Networking") == "Enable"  # uv, Python, the packages, WinSW and Caddy come from the internet
 
 
+@pytest.mark.parametrize(("branch", "task"), [("task/https-build", "https-build"), ("dev", None), ("", None)])
+def test_a_run_says_the_task_whose_branch_it_tests(branch, task, monkeypatch) -> None:
+    said = subprocess.CompletedProcess([], 0, stdout=f"{branch}\n")
+    monkeypatch.setattr(fresh.subprocess, "run", lambda *_a, **_k: said)
+    assert fresh.task_here() == task
+
+
 def test_a_windows_path_is_where_wsl_mounts_it() -> None:
     assert fresh.to_linux(PureWindowsPath(r"C:\hiro\test-packages\fresh\runs\x")) == "/mnt/c/hiro/test-packages/fresh/runs/x"
     assert fresh.to_linux(PureWindowsPath(r"D:\a")) == "/mnt/d/a"

@@ -1248,6 +1248,14 @@ def prepared_words(hosts: tuple[m.Host, ...], *, cache: bool) -> str:
     return words[0].upper() + words[1:]
 
 
+def task_here() -> str | None:
+    """The task whose branch this checkout is on (``task/<task>``), for the Lab page: what the run tests before it is
+    merged. None on any other branch: there the commit says whose work it is."""
+    head = subprocess.run(["git", "branch", "--show-current"], cwd=REPO, capture_output=True, text=True, check=False)
+    branch = head.stdout.strip()
+    return branch.removeprefix("task/") if branch.startswith("task/") else None
+
+
 def main(argv: list[str]) -> int:
     # Piped (hiro-work lab run into a log file), stdout on Windows is cp1252: the "→" of the run's first line crashed
     # it. The same as hiro-work's utf8_output
@@ -1268,6 +1276,7 @@ def main(argv: list[str]) -> int:
                         help=f"minutes a machine waits for its turn before it is skipped (default {m.WAIT_S // 60})")
     parser.add_argument("--schedule", default="", help="the schedule that started it (hiro-work lab run --schedule): "
                         "said on the Lab page; nothing else changes")
+    parser.add_argument("--why", default="", help="why it is run, in a few words: said on the Lab page")
     args = parser.parse_args(argv)
     picked = m.pick(args.machines)
     areas = tuple(m.pick_areas([a.strip() for a in args.areas.split(",") if a.strip()]))
@@ -1295,7 +1304,7 @@ def main(argv: list[str]) -> int:
     ev.current = ev.Events(run_dir.name)
     prepared_from = time.monotonic()
     ev.send(ev.RUN, "start", areas=list(areas), by="schedule" if args.schedule else "request",
-            schedule=args.schedule or None,
+            schedule=args.schedule or None, why=args.why or None, task=task_here(),
             machines=[{"machine": x.name, "system": x.system, "host": x.host.name, "kind": x.kind,
                        "memory_mb": x.memory_mb, "areas": [a for a in areas if a in x.areas]} for x in picked])
     cache_before: float | None = None
