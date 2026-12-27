@@ -170,10 +170,10 @@ def job_profile_in_use(prefs: Any, job: str) -> str | None:
 
 def job_profile_chain(prefs: Any, job: str) -> list[str]:
     """The AI profiles the job walks, in order: the profile it runs on and that profile's fallbacks."""
-    from .models_ai import ai_fallback_chain
+    from .fallbacks import fallback_chain
 
     profile_id = job_profile_in_use(prefs, job)
-    return ai_fallback_chain(prefs.ai.profiles, profile_id) if profile_id is not None else []
+    return fallback_chain(prefs.ai.profiles, profile_id) if profile_id is not None else []
 
 
 def preset_profile(job: str, model: str, *, label: str | None = None) -> "AiProfile":

@@ -91,9 +91,9 @@ class CharacterSavePayload:
 
 
 def _chain(prefs: WorkspacePreferences, profile_id: str) -> list[str]:
-    from hirocli.domain.preferences import ai_fallback_chain
+    from hirocli.domain.preferences import fallback_chain
 
-    return ai_fallback_chain(prefs.ai.profiles, profile_id)
+    return fallback_chain(prefs.ai.profiles, profile_id)
 
 
 class CharacterService:

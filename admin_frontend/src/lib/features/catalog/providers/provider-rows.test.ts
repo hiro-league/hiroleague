@@ -105,7 +105,8 @@ it('puts each provider in one tab, once', () => {
   ];
   const built = active('local', { auth_method: 'local', hosting: 'local', has_chat: false, has_embedding: true, available_model_count: 6 });
   const rows = providerRows(sources({ providers, active: new Map([['local', built]]), plans: [tool()] }));
-  expect(rows.map((r) => `${r.tab} ${r.id}`).sort()).toEqual(['cloud openai', 'local lm_studio', 'local local', 'local ollama', 'plan claude_code']);
+  expect(rows.map((r) => `${r.tab} ${r.id}`).sort()).toEqual(['cloud openai', 'local audio_cpp', 'local lm_studio', 'local local', 'local ollama', 'plan claude_code']);
+  expect(rows.find((r) => r.id === 'audio_cpp')).toMatchObject({ kinds: ['tts'] });
   expect(rows.find((r) => r.id === 'local')).toMatchObject({ connected: true, dialog: null, models: 6, kinds: ['embedding'] });
 });
 

@@ -46,17 +46,19 @@ def register(voice_app: typer.Typer, console: Console) -> None:
 
     @voice_app.command("voices")
     def voice_voices(
+        provider: str = typer.Option("google", "--provider", help="google or elevenlabs."),
         source: Optional[str] = typer.Option(None, "--source", help="studio, library or mine."),
         language: Optional[str] = typer.Option(None, "--language", help="A language code, e.g. ar-EG."),
         query: Optional[str] = typer.Option(None, "--q", help="Words to look for."),
         limit: int = typer.Option(30, "--limit"),
         workspace: Optional[str] = typer.Option(None, "--workspace", "-W", help=_WORKSPACE_HELP),
     ) -> None:
-        """List Gemini's voices (studio, library, ours)."""
+        """List a provider's voices (studio, library, ours)."""
         from ..tools.voice import VoiceVoicesTool
 
         try:
-            result = VoiceVoicesTool().execute(source=source, language=language, q=query, limit=limit, workspace=workspace)
+            result = VoiceVoicesTool().execute(
+                provider=provider, source=source, language=language, q=query, limit=limit, workspace=workspace)
         except (WorkspaceError, VoiceError) as exc:
             console.print(f"[red]{exc}[/red]")
             raise typer.Exit(1) from exc

@@ -27,9 +27,8 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .defaults import ThinkingLevel, daily_limit_field, pref_field
+from .fallbacks import check_fallbacks
 
-# Fallbacks after the profile itself (contract: "chain ≤ 3 after the profile itself").
-AI_MAX_FALLBACKS = 3
 # Plan tools: command-line tools signed in with the owner's plan (Part B wires them).
 AI_PLAN_PROVIDERS: tuple[str, ...] = ("claude_code", "codex")
 
@@ -125,16 +124,6 @@ def check_ai_model_id(model: str) -> None:
         raise ValueError(f"model {model!r} is not a chat model (kind={spec.model_kind})")
 
 
-def ai_fallback_chain(profiles: dict[str, AiProfile], profile_id: str) -> list[str]:
-    """``profile_id`` then its fallbacks in order (stops at a missing id or a repeat)."""
-    chain: list[str] = []
-    current: str | None = profile_id
-    while current and current not in chain and current in profiles:
-        chain.append(current)
-        current = profiles[current].fallback
-    return chain
-
-
 class PlanPrice(BaseModel):
     """What a plan tool's subscription costs a month and what it gives a month at API prices (Ground B, phase 5).
 
@@ -157,7 +146,7 @@ def default_plan_prices() -> dict[str, PlanPrice]:
 
 
 # Local server kinds with per-server settings (one address each, kept in the credential store).
-AI_LOCAL_SERVER_KINDS: tuple[str, ...] = ("lm_studio", "ollama")
+AI_LOCAL_SERVER_KINDS: tuple[str, ...] = ("lm_studio", "ollama", "audio_cpp")
 
 
 class LocalServerSettings(BaseModel):
@@ -172,6 +161,15 @@ class LocalServerSettings(BaseModel):
     batch: int = Field(default=2048, ge=64, le=16384)
 
 
+# A voice loads in about 3 s and holds about 5 GB of the graphics card: it leaves sooner than a chat model
+_IDLE_MIN: dict[str, int] = {"audio_cpp": 5}
+
+
+def shipped_local_server(kind: str) -> LocalServerSettings:
+    """A local server's settings until the owner changes them."""
+    return LocalServerSettings(unload_idle_min=_IDLE_MIN[kind]) if kind in _IDLE_MIN else LocalServerSettings()
+
+
 class AiPreferences(BaseModel):
     """``prefs.ai``: the profiles and which profile each extension use asks."""
 
@@ -180,7 +178,7 @@ class AiPreferences(BaseModel):
     profiles: dict[str, AiProfile] = pref_field(save_skip=True, default_factory=dict)
     # "<extension name>:<use id>" → profile id; None = declared, no profile picked yet.
     uses: dict[str, str | None] = pref_field(save_skip=True, default_factory=dict)
-    # Part B: per local server kind (lm_studio / ollama); a kind not listed uses the defaults.
+    # Part B: per local server kind (lm_studio / ollama / audio_cpp); a kind not listed uses the defaults.
     local_servers: dict[str, LocalServerSettings] = pref_field(save_skip=True, default_factory=dict)
     # "<extension name>" → the folders (absolute paths) its asks may name for a plan tool to read, with a use
     # that declares ``folder``. An extension not listed may name none. Set in the preferences file for now.
@@ -189,7 +187,7 @@ class AiPreferences(BaseModel):
     plans: dict[str, PlanPrice] = pref_field(save_skip=True, default_factory=default_plan_prices)
 
     def local_server(self, kind: str) -> LocalServerSettings:
-        return self.local_servers.get(kind) or LocalServerSettings()
+        return self.local_servers.get(kind) or shipped_local_server(kind)
 
     def plan_ratio(self, model_id: str) -> float:
         """What a dollar at API prices costs on the plan ``model_id`` runs on; 1.0 for any other model."""
@@ -201,19 +199,12 @@ class AiPreferences(BaseModel):
 
     @model_validator(mode="after")
     def _validate_links(self) -> "AiPreferences":
-        for pid, profile in self.profiles.items():
+        for pid in self.profiles:
             if not AI_PROFILE_ID.match(pid):
                 raise ValueError(
                     f"AI profile id {pid!r} must be lowercase letters, digits, '-' or '_' (1–64 characters)"
                 )
-            if profile.fallback is None:
-                continue
-            if profile.fallback == pid:
-                raise ValueError(f"AI profile {pid!r} can't fall back to itself")
-            if profile.fallback not in self.profiles:
-                raise ValueError(f"AI profile {pid!r} falls back to an unknown profile {profile.fallback!r}")
-        for pid in self.profiles:
-            _check_chain(self.profiles, pid)
+        check_fallbacks(self.profiles, "AI profile")
         for provider in self.plans:
             if provider not in AI_PLAN_PROVIDERS:
                 raise ValueError(f"ai.plans: {provider!r} isn't a plan tool ({', '.join(AI_PLAN_PROVIDERS)})")
@@ -226,19 +217,3 @@ class AiPreferences(BaseModel):
             if pid is not None and pid not in self.profiles:
                 raise ValueError(f"AI use {key!r} points at an unknown profile {pid!r}")
         return self
-
-
-def _check_chain(profiles: dict[str, AiProfile], profile_id: str) -> None:
-    """No loops, and at most AI_MAX_FALLBACKS fallbacks after the profile itself."""
-    seen = [profile_id]
-    current = profiles[profile_id].fallback
-    while current is not None:
-        if current in seen:
-            path = " → ".join([*seen, current])
-            raise ValueError(f"AI profile fallbacks loop: {path}")
-        seen.append(current)
-        if len(seen) - 1 > AI_MAX_FALLBACKS:
-            raise ValueError(
-                f"AI profile {profile_id!r} has more than {AI_MAX_FALLBACKS} fallbacks: {' → '.join(seen)}"
-            )
-        current = profiles[current].fallback

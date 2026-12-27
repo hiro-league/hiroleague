@@ -7,10 +7,10 @@ A voice profile (or an unsaved draft) plus text in, a ready-to-send OGG/Opus cli
   costs nothing the second time; the cache keeps what it saved (``cache_stats``).
 - ``try_it(...)`` is the admin's Try it: never cached (you want to hear it again), kept in memory a while
   so the page can play it, download it or send it as a WhatsApp voice note.
-- ``sample(...)``: a short sample of a Gemini voice (designed voices come with one; prebuilt ones are
-  spoken once with Flash-Lite and kept).
+- ``sample(...)``: a short sample of a voice: the one its provider keeps, else (Gemini's prebuilt voices) spoken once
+  with a cheap model and kept.
 
-Gemini is the one voice provider; its key comes from the core's providers (Catalog → Providers): ``google``.
+Who speaks is an entry of ``providers.PROVIDERS``; its key or address comes from the core's providers (Catalog → Providers).
 
 Every clip spoken goes through the AI gate (``synthesize``, ``sample``): checked against its voice profile's limit
 (``max_cost_day``) before, counted in AI usage after. A clip from the cache is free and isn't counted.
@@ -32,20 +32,21 @@ from hiro_commons.constants.storage import DATA_DIR
 from hiro_commons.log import Logger
 
 from ...domain.credential_store import CredentialStore
+from ...domain.discovered_models import local_server_url
 from ...domain.preferences import VoiceProfile
 from ...domain.workspace import workspace_id_for_path
-from ..ai_ask.gate import GateLimitReached, Payer, check, record
-from . import audio, gemini_speech
+from ..ai_ask import local_servers
+from ..ai_ask.gate import GateLimitReached, Payer, billing_of, check, record
+from . import audio
 from .kit import MAX_CHARS, Speech
 from .net import VoiceError
+from .providers import PROVIDERS, Ask, Reach, name_of
 from .style import told
 
 log = Logger.get("VOICE")
 
 CLIPS_DIR = "voice-clips"
 MAX_TRY_CLIPS = 30  # Try it clips kept in memory
-SAMPLE_MODEL = "gemini-3.8-flash-lite-tts"  # voice samples: the cheap model is plenty
-PROVIDER_NAMES = {"google": "Google"}
 SAMPLE_TEXT = {
     "en": "Hi, I'm one of the voices you can choose. This is how I sound.",
     "ar": "مرحبا، أنا أحد الأصوات التي يمكنك اختيارها. هكذا يبدو صوتي.",
@@ -86,9 +87,16 @@ def api_key(workspace_path: Path, provider: str) -> str:
     wid = workspace_id_for_path(workspace_path)
     key = CredentialStore(workspace_path, wid).get_api_key(provider) if wid is not None else None
     if not key:
-        name = PROVIDER_NAMES.get(provider, provider)
-        raise VoiceError(f"{name}: no API key. Add it under Catalog → Providers.", 400)
+        raise VoiceError(f"{name_of(provider)}: no API key. Add it under Catalog → Providers.", 400)
     return key
+
+
+def reach(workspace_path: Path, provider: str) -> Reach:
+    """How to reach ``provider``; VoiceError 400 when it isn't set up."""
+    if PROVIDERS[provider].at_home:
+        address = local_server_url(workspace_path, provider, workspace_id=workspace_id_for_path(workspace_path))
+        return Reach(workspace_path, address=address or "")
+    return Reach(workspace_path, key=api_key(workspace_path, provider))
 
 
 async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str, payer: Payer) -> Speech:
@@ -100,15 +108,18 @@ async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str, pay
     if len(said) > MAX_CHARS:
         raise VoiceError(f"Too long: {len(said)} characters, the limit is {MAX_CHARS}", 400)
     try:
-        check(workspace_path, payer, "api")
+        check(workspace_path, payer, billing_of(profile.model))
     except GateLimitReached as exc:
         raise VoiceError(str(exc), 429) from exc
-    key = api_key(workspace_path, profile.provider)
+    way = reach(workspace_path, profile.provider)
+    if way.address:  # a home server holds the PC's graphics memory from now until it is idle or no longer used
+        local_servers.loaded(workspace_path, profile.provider, profile.model_name)
     started = time.monotonic()
     try:
-        speech = await gemini_speech.speak(said, api_key=key, model=profile.model_name, voice=profile.voice, style=told(profile))
+        speech = await PROVIDERS[profile.provider].speak(
+            way, Ask(said, profile.model_name, profile.voice, told(profile)))
     except Exception:
-        record(workspace_path, payer, kind="speech", model_id=profile.model, billing="api",
+        record(workspace_path, payer, kind="speech", model_id=profile.model,
                ms=int((time.monotonic() - started) * 1000), result="failed")
         raise
     _count(workspace_path, payer, profile.model, speech, started)
@@ -117,7 +128,7 @@ async def synthesize(workspace_path: Path, profile: VoiceProfile, text: str, pay
 
 def _count(workspace_path: Path, payer: Payer, model_id: str, speech: Speech, started: float) -> None:
     record(
-        workspace_path, payer, kind="speech", model_id=model_id, billing="api",
+        workspace_path, payer, kind="speech", model_id=model_id,
         tokens_in=speech.tokens_in, tokens_out=speech.tokens_out, ms=int((time.monotonic() - started) * 1000),
         cost=speech.cost_usd,
     )
@@ -271,28 +282,32 @@ def _sample_path(workspace_path: Path, voice_id: str) -> Path:
     return clips_dir(workspace_path) / "samples" / f"{hashlib.sha256(voice_id.encode()).hexdigest()[:24]}.ogg"
 
 
-async def sample(workspace_path: Path, voice_id: str) -> tuple[bytes, Clip | None]:
-    """A short OGG sample of a Gemini voice, and the clip when it was just paid for (counted by the gate here)."""
+async def sample(workspace_path: Path, voice_id: str, provider: str = "google") -> tuple[bytes, Clip | None]:
+    """A short OGG sample of a voice, and the clip when it was just paid for (counted by the gate here)."""
+    speaker = PROVIDERS.get(provider)
+    if speaker is None:
+        raise VoiceError(f"The core doesn't speak with {provider!r}", 404)
     path = _sample_path(workspace_path, voice_id)
     if path.exists():
         return path.read_bytes(), None
-    key = api_key(workspace_path, "google")
-    if voice_id.startswith("voice_"):
-        _, pcm_rate = await gemini_speech.voice(key, voice_id)
-        if pcm_rate is None:
-            raise VoiceError("Gemini has no sample for this voice", 404)
-        pcm, rate = pcm_rate
+    way = reach(workspace_path, provider)
+    try:
+        kept_there = await speaker.sample(way, voice_id)
+    except ValueError as exc:
+        raise VoiceError(f"{speaker.name}: a sample the core can't read") from exc
+    if kept_there is not None:
+        pcm, rate = kept_there
         clip = await encode(Speech(pcm, rate, audio.pcm_seconds(pcm, rate), 0.0, True))
         paid = None
     else:
-        info = next((v for v in await gemini_speech.voices(key) if v["id"] == voice_id), None)
+        info = next((v for v in await speaker.voices(way, False) if v["id"] == voice_id), None)
         if info is None:
-            raise VoiceError(f"Gemini has no voice {voice_id!r}", 404)
+            raise VoiceError(f"{speaker.name} has no voice {voice_id!r}", 404)
         lang = (info["language"] or "en").split("-")[0]
         started = time.monotonic()
-        speech = await gemini_speech.speak(SAMPLE_TEXT.get(lang, SAMPLE_TEXT["en"]), api_key=key, model=SAMPLE_MODEL, voice=voice_id)
+        speech = await speaker.speak(way, Ask(SAMPLE_TEXT.get(lang, SAMPLE_TEXT["en"]), speaker.sample_model, voice_id, ""))
         # No voice profile: a sample is counted, never limited.
-        _count(workspace_path, Payer("voice_samples", ""), f"google:{SAMPLE_MODEL}", speech, started)
+        _count(workspace_path, Payer("voice_samples", ""), f"{provider}:{speaker.sample_model}", speech, started)
         clip = paid = await encode(speech)
     remember_sample(workspace_path, voice_id, clip.ogg)
     return clip.ogg, paid

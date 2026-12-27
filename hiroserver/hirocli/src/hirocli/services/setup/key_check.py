@@ -70,6 +70,8 @@ CHECKS: dict[str, KeyCheck] = {
     "openrouter": _bearer("https://openrouter.ai/api/v1/key"),
     # Voyage lists no models; its files are listed with the same key (docs.voyageai.com/reference)
     "voyage": _bearer("https://api.voyageai.com/v1/files?limit=1"),
+    # The account's voices, which a key for speech must be able to read (elevenlabs.io/docs/api-reference/voices/search)
+    "elevenlabs": KeyCheck("https://api.elevenlabs.io/v2/voices?page_size=1", "xi-api-key"),
     # Asked in the account, so the account id is checked too (developers.cloudflare.com/api, "Model Search")
     "cloudflare": _bearer("https://api.cloudflare.com/client/v4/accounts/{account_id}/ai/models/search?per_page=1",
                           refusal=""),

@@ -193,7 +193,7 @@ path = "data"
 kind = "folder"
 live = "own"
 envs = "copy"
-why = "chats' media, channel photos and each person's photo"
+why = "chats' media, channel photos, each person's photo and the voices saved from a clip"
 
 [[item]]
 path = "knowledge"
@@ -330,6 +330,13 @@ what = "Voyage's API key"
 when = "ai"
 env = "VOYAGE_API_KEY"
 why = "embeddings for memory and the knowledge base"
+
+[[secret]]
+name = "elevenlabs_api_key"
+what = "ElevenLabs' API key"
+when = "ai"
+env = "ELEVENLABS_API_KEY"
+why = "voices through ElevenLabs' profiles"
 
 [[secret]]
 name = "langsmith_api_key"

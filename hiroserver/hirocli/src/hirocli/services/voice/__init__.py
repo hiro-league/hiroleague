@@ -1,8 +1,11 @@
-"""Voices (Phase 7b): voice profiles spoken into OGG/Opus clips, Gemini's voices and designed voices,
+"""Voices (Phase 7b): voice profiles spoken into OGG/Opus clips, the providers' voices and Gemini's designed voices,
 the spoken-clip cache, and counting speech in AI usage.
 
 - ``engine``: speak with a profile (cached), Try it (kept in memory), voice samples, the cache's stats;
-- ``gemini_speech``: Gemini's Interactions and Voices APIs (Gemini is the one voice provider);
+- ``providers``: the providers the core speaks with, one entry each over its client: ``gemini_speech`` (Gemini's
+  Interactions and Voices APIs), ``elevenlabs_speech`` and ``audio_cpp_speech`` (VoxCPM2 on a PC in the home, copying
+  the clips ``saved_voices`` keeps);
+- ``fallback``: a voice that can't speak hands the words to its profile's fallback;
 - ``spoken``: what of a written reply is said aloud (its web addresses aren't);
 - ``style``: how a voice is told to say a reply: the profile's note, then what is known of the moment;
 - ``in_pieces``: a reply said in pieces made at the same time, joined into one clip;
@@ -14,6 +17,7 @@ too (Phase 7b step 5): the graph's tts node calls ``in_pieces.say`` and ``audio.
 """
 
 from .engine import Clip, cache_stats, kept, sample, speak, try_it
+from .fallback import first_to_speak
 from .net import VoiceError
 from .profiles import NoVoiceProfile, extension_rows, line, pick
 
@@ -23,6 +27,7 @@ __all__ = [
     "VoiceError",
     "cache_stats",
     "extension_rows",
+    "first_to_speak",
     "kept",
     "line",
     "pick",

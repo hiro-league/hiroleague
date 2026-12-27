@@ -470,7 +470,10 @@ class AgentManager:
             self._graph = ChatAgentGraph(services)
             # Hot-reload STT when Hiro listens with another transcription profile, or that one changes. Nodes read ``self._stt`` per call,
             # so swapping the attribute is enough (compiled graphs are for chat LLM only). Voice
-            # replies (Phase 7b step 5) resolve their voice profile per turn: no reactor needed.
+            # replies (Phase 7b step 5) resolve their voice profile per turn: they only need a home server's memory
+            # freed when they stop using it.
+            for prefix in ("voice", "media.output"):
+                self._ctx.preference_reactor.on_change(prefix, self._free_unused_voices, key=f"agent.voices.{prefix}")
             self._ctx.preference_reactor.on_change(
                 "llm.listen_profile",
                 self._reload_stt_on_change,
@@ -1800,6 +1803,12 @@ class AgentManager:
             log.warning("⚠️ Hiro didn't finish stopping in time — the server stops its parts anyway",
                         waited_s=timeout)
 
+    async def _free_unused_voices(self, workspace_path: Path, changes: dict[str, tuple[Any, Any]]) -> None:
+        """A voice in the home gives its graphics memory back once no reply is spoken with it."""
+        from ..services.voice.home_memory import free_unused
+
+        await free_unused(workspace_path, self._ctx.preferences.current, self._credentials)
+
     async def _reload_stt_on_change(
         self,
         workspace_path,
@@ -2023,14 +2032,14 @@ def _with_profile_instructions(system_prompt: str, llm_entry: Any) -> str:
 
 def _job_profile_ids(prefs: Any) -> set[str]:
     """Every AI profile one of Hiro's jobs uses now, its fallbacks included (the default profile's too)."""
-    from ..domain.preferences import JOB_PRESETS, ai_fallback_chain
+    from ..domain.preferences import JOB_PRESETS, fallback_chain
     from ..domain.preferences.jobs import job_profile_ref
 
     ids: set[str] = set()
     for job in JOB_PRESETS:
         ref = job_profile_ref(prefs, job)
         if ref is not None:
-            ids.update(ai_fallback_chain(prefs.ai.profiles, ref))
+            ids.update(fallback_chain(prefs.ai.profiles, ref))
     return ids
 
 

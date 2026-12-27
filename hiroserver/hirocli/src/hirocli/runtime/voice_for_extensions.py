@@ -78,9 +78,12 @@ async def _speak(ctx: RequestContext, mode: str, name: str, text: str, use: str,
         pid, profile = voice.pick(prefs, use_key=use_key, profile_id=profile_id)
         # Through the AI gate: within the voice profile's limit, counted for this app (a cached clip is free).
         with spending(source=name, person_id=person_id, label=label):
-            clip = await voice.speak(
-                ctx.workspace_path, profile, text, Payer(use or "speak", "voice", pid, profile.label),
-                cache_mb=prefs.voice.clip_cache_mb,
+            pid, profile, clip = await voice.first_to_speak(
+                prefs.voice.profiles, pid,
+                lambda spoken_by, with_profile: voice.speak(
+                    ctx.workspace_path, with_profile, text,
+                    Payer(use or "speak", "voice", spoken_by, with_profile.label), cache_mb=prefs.voice.clip_cache_mb,
+                ),
             )
     except voice.NoVoiceProfile as exc:
         raise RequestRefused(VOICE_ERROR_NO_PROFILE, exc.message) from exc

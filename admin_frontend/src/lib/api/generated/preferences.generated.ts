@@ -454,6 +454,7 @@ export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
 export type Prompt1 = string;
+export type Fallback1 = string | null;
 /**
  * USD a day; its calls stop until midnight once it is spent
  */
@@ -1138,6 +1139,7 @@ export interface VoiceProfile {
   voice_label: VoiceLabel;
   style: Style;
   prompt: Prompt1;
+  fallback: Fallback1;
   max_cost_day: DailyLimitUSD2;
 }
 export interface Uses1 {

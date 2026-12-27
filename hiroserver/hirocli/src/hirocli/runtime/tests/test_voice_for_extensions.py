@@ -41,7 +41,7 @@ from hirocli.runtime.uses_for_extensions import USES_REQUEST_HANDLERS
 from hirocli.runtime.voice_for_extensions import VOICE_REQUEST_HANDLERS
 from hirocli.services.ai_ask import gate
 from hirocli.services.ai_usage.store import read_rows
-from hirocli.services.voice import engine
+from hirocli.services.voice import engine, gemini_speech
 from hirocli.services.voice.kit import Speech
 from hirocli.services.voice.tests.test_voice import _tone
 from hirocli.runtime.running_work import RunningWork
@@ -81,7 +81,7 @@ def test_an_extension_speaks_with_its_uses_profile_from_the_cache_the_second_tim
         said.append((voice, text))
         return Speech(_tone(0.4), 24000, 0.4, 0.0015, False, tokens_in=6)
 
-    monkeypatch.setattr(engine.gemini_speech, "speak", fake_speak)
+    monkeypatch.setattr(gemini_speech, "speak", fake_speak)
     monkeypatch.setattr(engine, "api_key", lambda path, provider: "test-key")
 
     async def scenario() -> None:

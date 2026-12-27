@@ -46,6 +46,7 @@ export const fieldsOf = (r: VoiceProfileRow): VoiceProfileFields => ({
   voice_label: r.voice_label,
   style: r.style,
   prompt: r.prompt,
+  fallback: r.fallback ?? null,
   max_cost_day: r.max_cost_day ?? null
 });
 
@@ -58,7 +59,7 @@ export class VoiceController {
   error = $state<string | null>(null);
   /** Phase 7b step 5: the voice profile Hiro speaks its replies with (null = none). */
   hiroProfile = $state<string | null>(null);
-  /** The catalog's speech models (Gemini's: the one voice provider) for the editor's model picker. Loaded here, like the AI
+  /** The catalog's speech models, of the providers the core speaks with, for the editor's model picker. Loaded here, like the AI
    *  controller's chat models: the Catalog page's own model list only loads on its Models tab and follows that
    *  tab's filters, so the picker was empty when the page opened on Profiles. */
   speechModels = $state<CatalogModelRow[]>([]);
@@ -83,8 +84,10 @@ export class VoiceController {
       // Speech models for the picker; a failed read keeps the last list.
       listCatalogModels({ model_kind: 'tts' }).catch(() => null)
     ]);
-    if (speech)
-      this.speechModels = speech.models.filter((m) => m.model_kind === 'tts' && m.id.startsWith('google:'));
+    if (speech) {
+      const known = catalog ?? this.catalog;
+      this.speechModels = speech.models.filter((m) => m.model_kind === 'tts' && (!known || m.provider_id in known.providers));
+    }
     this.speechModelsLoaded = true;
     if (prefs) this.hiroProfile = prefs.preferences.voice?.hiro_profile ?? null;
     this.loading = false;
@@ -104,9 +107,14 @@ export class VoiceController {
     return pid;
   };
 
-  /** Delete a profile: the whole map without it, and the uses that pointed at it cleared. A refused delete throws. */
+  /** Delete a profile: the whole map without it, and the uses and fallbacks that pointed at it cleared. A refused
+   *  delete throws. */
   remove = async (id: string): Promise<void> => {
-    const rest = Object.fromEntries(this.profiles.filter((p) => p.id !== id).map((p) => [p.id, fieldsOf(p)]));
+    const rest = Object.fromEntries(
+      this.profiles
+        .filter((p) => p.id !== id)
+        .map((p) => [p.id, { ...fieldsOf(p), fallback: p.fallback === id ? null : p.fallback }])
+    );
     const uses = Object.fromEntries(
       this.uses.extensions.flatMap((e) => e.uses.map((u) => [u.key, u.profile_id === id ? null : u.profile_id]))
     );
@@ -132,6 +140,12 @@ export class VoiceController {
     await this.load();
     return null;
   };
+
+  /** The profiles that hand over to this one, as an AI profile's "Used by" names them. */
+  standsInFor = (id: string): string[] => this.profiles.filter((p) => p.fallback === id).map((p) => `${p.label} (fallback)`);
+
+  /** "elevenlabs" → "ElevenLabs". */
+  providerName = (id: string): string => this.catalog?.providers[id]?.name ?? id;
 
   /** "home:speak" → "Home: Speak" (the use's declared name). */
   useLabel = (key: string): string => {

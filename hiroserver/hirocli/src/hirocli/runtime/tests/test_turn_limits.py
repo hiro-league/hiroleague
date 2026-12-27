@@ -448,9 +448,10 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     # Ground B: the voice runs after the reply, outside the turn's limit, but its conversation waits no longer than
     # the after-reply limit; the text reply stands and the turn ends completed.
     caplog.set_level(logging.DEBUG, logger="AGENT")
+    from hirocli.domain.preferences import VoiceProfile
     from hirocli.runtime.agent_graph.nodes.tts import TTSNodes
 
-    voice = SimpleNamespace(profile=SimpleNamespace(label="Voice", model="m", provider="p", model_name="m", voice="v"),
+    voice = SimpleNamespace(profile=VoiceProfile(label="Voice", model="google:gemini-3.8-flash-tts", voice="kore"),
                             profile_id="voice-1")
     monkeypatch.setattr(TTSNodes, "_voice_for", lambda self, character_id: voice)
     monkeypatch.setattr("hirocli.services.voice.engine.synthesize", _voice_never_ends)

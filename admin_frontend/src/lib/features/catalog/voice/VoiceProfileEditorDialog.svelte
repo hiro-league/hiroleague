@@ -2,9 +2,10 @@
   /**
    * Voice profile editor (Phase 7b): everything HomeHiro's TTS editor had, shaped like the core's AI
    * profile editor — Name; a Model group with the admin's shared provider → model picker (the catalog's
-   * speech models: Gemini's, the one voice provider); the Voice (Gemini's studio voices, voice library and our own
-   * voices, each with a sample); the speaking style; the prompt it goes in; and Try it on the right. A profile whose designed voice Google no longer has says so. Designing a voice happens inside
-   * the Voice section (My voices), as in HomeHiro. Saved through the preferences API (`voice.profiles`).
+   * speech models); the Voice, by the model's provider (Gemini's studio voices, voice library and our own voices; or the
+   * person's ElevenLabs voices; or the clips a server in the home copies), each with a sample; the speaking style; the
+   * prompt it goes in; the profile that speaks when it can't; and Try it on the right. A profile whose voice its provider
+   * no longer has says so. Designing a Gemini voice happens inside the Voice section (My voices), as in HomeHiro. Saved through the preferences API (`voice.profiles`).
    */
   import { untrack } from 'svelte';
   import type { CatalogProviderRow } from '$lib/api/catalog';
@@ -22,10 +23,13 @@
   import { DAILY_LIMIT_DEFAULT, dailyLimitProblem } from '$lib/catalog/daily-limit';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
   import Notice from '$kit/ui/notice.svelte';
+  import PickSelect from '$kit/ui/pick-select.svelte';
   import type { VoiceProfileFields, VoiceProfileRow } from '$lib/api/voice';
+  import AccountVoicePicker from './AccountVoicePicker.svelte';
   import GeminiVoicePicker from './GeminiVoicePicker.svelte';
   import VoiceTryIt from './VoiceTryIt.svelte';
   import { fieldsOf, type VoiceController } from './voice-controller.svelte';
+  import { onModel, partOf, providerOf, standInOf, type ProviderPart } from './voice-rules';
 
   let {
     open = $bindable(false),
@@ -55,6 +59,7 @@
     voice_label: 'Kore',
     style: '',
     prompt: '',
+    fallback: null,
     max_cost_day: DAILY_LIMIT_DEFAULT
   };
   // The profile being edited. UI kit step 5, rule 1 (every editor with Save asks before its changes are lost):
@@ -77,6 +82,37 @@
   let editingId = $state<string | null>(null);
   const removing = new Action();
   let confirmDelete = $state(false);
+  const provider = $derived(providerOf(d.model));
+  const providerName = $derived(ctrl.providerName(provider));
+  const ownPrompt = $derived(ctrl.catalog?.providers[provider]?.prompt);
+  const fallbackOptions = $derived(ctrl.profiles.filter((p) => p.id !== editingId));
+  // The voice and prompt this profile had on the providers it was moved off while the dialog is open
+  let left: Record<string, ProviderPart> = {};
+
+  function pickModel(id: string) {
+    left[provider] = partOf(d);
+    form.value = onModel($state.snapshot(d), id, {
+      catalog: ctrl.catalog,
+      standIn: standInOf(ctrl.profiles, ctrl.hiroProfile, editingId),
+      before: left[providerOf(id)]
+    });
+  }
+
+  // Said under a field only where a provider reads it its own way
+  const STYLE: Record<string, { hint: string; placeholder: string }> = {
+    google: {
+      hint: 'Tone, pace, accent and emotion, in plain words. It is never read aloud.',
+      placeholder: 'e.g. Warm and calm, medium pace, a slight smile in the voice.'
+    },
+    elevenlabs: { hint: 'A few words, for replies with no feeling of their own.', placeholder: 'e.g. bright, sunny, inviting' },
+    audio_cpp: { hint: 'The language and accent, in a few English words.', placeholder: 'e.g. Egyptian Arabic, everyday Cairo dialect' }
+  };
+  const PROMPT: Record<string, string> = {
+    google: '{feeling} and {action} come from the reply. A feeling takes the place of {style}.',
+    elevenlabs: '{feeling} and {action} come from the reply. A feeling takes the place of {style}. Add a [tag] of your own to use it in every reply.'
+  };
+  const style = $derived(STYLE[provider] ?? STYLE.google);
+
   const saving = $derived(form.action.busy || removing.busy);
   const error = $derived(form.action.error || removing.error || null);
 
@@ -87,7 +123,7 @@
       ? fieldsOf(profile)
       : copyOf
         ? { ...fieldsOf(copyOf), label: `${copyOf.label} (copy)` }
-        : { ...NEW, prompt: untrack(() => ctrl.catalog?.prompt ?? '') };
+        : { ...NEW, prompt: untrack(() => ctrl.catalog?.providers.google?.prompt ?? '') };
     // Built from `next`, not by reading the draft back: reading it here made the effect re-run on every edit.
     untrack(() => {
       form.load(next, true);
@@ -96,6 +132,7 @@
       form.action.clear();
       removing.clear();
       confirmDelete = false;
+      left = {};
     });
   });
   const dirty = $derived(form.dirty);
@@ -104,9 +141,15 @@
   const voiceGone = $derived(current?.voice_ok === false && d.voice === current.voice);
   // Hiro's own voice (`voice.hiro_profile`) counts as a use too, as in the list; without it the editor said
   // "Nothing uses this profile yet" for Hiro's voice.
+  const standsIn = $derived(current ? ctrl.standsInFor(current.id) : []);
   const usedBy = $derived(
     current ? [...(ctrl.hiroProfile === current.id ? ["Hiro's voice"] : []), ...current.used_by.map(ctrl.useLabel)] : []
   );
+
+  function useVoice(v: { id: string; label: string }) {
+    d.voice = v.id;
+    d.voice_label = v.label;
+  }
 
   async function remove() {
     if (!current) return;
@@ -124,7 +167,7 @@
         {#if !current}<Badge variant="outline">New</Badge>{:else if dirty}<Badge variant="outline">Unsaved</Badge>{/if}
       </Dialog.Title>
       <Dialog.Description>
-        {usedBy.length ? `Used by ${usedBy.join(', ')}.` : 'Nothing uses this profile yet.'}
+        {usedBy.length || standsIn.length ? `Used by ${[...usedBy, ...standsIn].join(', ')}.` : 'Nothing uses this profile yet.'}
       </Dialog.Description>
     </Dialog.Header>
 
@@ -136,7 +179,7 @@
           <SingleModelPicker
             embedded
             label="Speech model"
-            hint="The model that speaks. Gemini 3.8 Flash TTS: best, 130 languages. Flash-Lite: cheaper, 101 languages."
+            hint="The model that speaks."
             selectedId={d.model}
             catalogModels={ctrl.speechModels}
             catalogLoaded={ctrl.speechModelsLoaded}
@@ -149,46 +192,58 @@
             emptyText="No model picked yet."
             clearTitle="Clear the model"
             onSelect={(id) => {
-              if (id) d.model = id;
+              if (id) pickModel(id);
             }}
           />
         </Section>
 
         <Section title="Voice">
           <div class="flex items-baseline justify-end">
-            <span class="text-xs text-muted-foreground">Using <span class="font-medium text-foreground">{d.voice_label || d.voice}</span></span>
+            <span class="text-xs text-muted-foreground">Using <span class="font-medium text-foreground">{d.voice_label || d.voice || 'no voice yet'}</span></span>
           </div>
           {#if voiceGone}
             <p class="flex items-center gap-1.5 text-sm text-destructive">
-              <TriangleAlert size={15} /> Gemini no longer has this voice (designed voices expire after a year). Pick another.
+              <TriangleAlert size={15} /> {providerName} no longer has this voice. Pick another.
             </p>
           {/if}
-          {#key opened}
-            <GeminiVoicePicker
-              value={d.voice}
-              designLanguages={ctrl.catalog?.design_languages ?? []}
-              onpick={(v) => {
-                d.voice = v.id;
-                d.voice_label = v.label;
-              }}
-            />
+          {#key `${opened} ${provider}`}
+            {#if provider === 'google'}
+              <GeminiVoicePicker value={d.voice} designLanguages={ctrl.catalog?.design_languages ?? []} onpick={useVoice} />
+            {:else}
+              <AccountVoicePicker {provider} {providerName} value={d.voice} onpick={useVoice} />
+            {/if}
           {/key}
         </Section>
 
-        <Field label="Speaking style" for="{uid}-style" hint="Tone, pace, accent and emotion, in plain words. It is never read aloud.">
-          <Textarea id="{uid}-style" rows={3} bind:value={d.style} maxlength={2000} placeholder="e.g. Warm and calm, medium pace, a slight smile in the voice." />
+        <Field label="Speaking style" for="{uid}-style" hint={style.hint}>
+          <Textarea id="{uid}-style" rows={3} bind:value={d.style} maxlength={2000} placeholder={style.placeholder} />
         </Field>
 
         <Field
           label="Prompt"
           for="{uid}-prompt"
-          hint={'{feeling} and {action} come from the reply. A feeling takes the place of {style}.'}
-          onreset={ctrl.catalog && d.prompt !== ctrl.catalog.prompt ? () => (d.prompt = ctrl.catalog?.prompt ?? d.prompt) : undefined}
+          hint={PROMPT[provider]}
+          onreset={ownPrompt !== undefined && d.prompt !== ownPrompt ? () => (d.prompt = ownPrompt ?? d.prompt) : undefined}
         >
-          <Textarea id="{uid}-prompt" rows={14} bind:value={d.prompt} maxlength={4000} class="font-mono text-xs" />
+          <Textarea id="{uid}-prompt" rows={provider === 'google' ? 14 : 4} bind:value={d.prompt} maxlength={4000} class="font-mono text-xs" />
         </Field>
 
-        <DailyLimitField id="{uid}-cost" bind:value={d.max_cost_day} hint="Past it, this profile's clips are refused until midnight." />
+        <Field label="When it can't speak, use" for="{uid}-fallback">
+          <PickSelect
+            id="{uid}-fallback"
+            value={d.fallback ?? ''}
+            options={[{ value: '', label: 'Nobody: nothing is said' }, ...fallbackOptions.map((p) => ({ value: p.id, label: p.label }))]}
+            onchange={(v) => (d.fallback = v || null)}
+            label="When it can't speak, use"
+            class="h-8 w-full text-sm"
+          />
+        </Field>
+
+        <DailyLimitField
+          id="{uid}-cost"
+          bind:value={d.max_cost_day}
+          hint={d.fallback ? 'Past it, the other profile speaks until midnight.' : "Past it, this profile's clips are refused until midnight."}
+        />
       </div>
 
       <div class="grid content-start self-start lg:sticky lg:top-0">

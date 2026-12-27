@@ -1,16 +1,18 @@
-"""What speaking needs to know (Phase 7b): Gemini's sound tags, the length limit, prices.
+"""What speaking needs to know (Phase 7b): the sound tags, the length limit, what a clip is, prices.
 
-Gemini's voices are fetched from its API (``gemini_speech.voices``). Prices come from the catalog
+A text carries its sound tags as Gemini writes them (``<sigh>``); a provider that writes them another way turns them
+into its own. Prices come from the catalog
 (``estimate_tts_usage_cost``), the same as Hiro's own spoken replies in the graph ledger.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from ...domain.model_catalog import get_model_catalog
 
-MAX_CHARS = 4096  # Gemini publishes no character limit; this keeps a clip short and its cost known
+MAX_CHARS = 4096  # below what each provider takes; it keeps a clip short and its cost known
 
 # Gemini 3.8's inline sound tags, grouped as Google's docs group them (they stay in English whatever the
 # language of the text).
@@ -30,6 +32,14 @@ TAG_GROUPS: dict[str, list[str]] = {
 COMMON_TAGS = ["short pause", "long pause", "laugh", "chuckle", "sigh", "breath", "gasp", "whispers"]
 
 
+class Word(NamedTuple):
+    """One word as it is said, and where it is in the clip."""
+
+    text: str
+    start_ms: int
+    end_ms: int
+
+
 @dataclass(frozen=True)
 class Speech:
     """What a provider said: PCM (16-bit mono) and what it cost."""
@@ -41,6 +51,8 @@ class Speech:
     cost_exact: bool  # False = estimated
     tokens_in: int = 0
     tokens_out: int = 0
+    chars: int = 0  # the letters paid for, tags included; 0 from a provider that counts tokens
+    words: tuple[Word, ...] = ()  # when each word is said; empty from a provider that doesn't tell
 
 
 def speech_cost(

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from hirocli.domain.preferences import AiPreferences, AiProfile, WorkspacePreferences, ai_fallback_chain
+from hirocli.domain.preferences import AiPreferences, AiProfile, WorkspacePreferences, fallback_chain
 from hirocli.runtime.preferences_runtime import PreferencePathError, WorkspacePreferencesRuntime
 
 API_MODEL = "google:gemini-3.8-flash"
@@ -52,7 +52,7 @@ def test_fallbacks_must_exist_never_loop_and_stay_within_three() -> None:
             "d": _profile(),
         }
     )
-    assert ai_fallback_chain(ok.profiles, "a") == ["a", "b", "c", "d"]
+    assert fallback_chain(ok.profiles, "a") == ["a", "b", "c", "d"]
     with pytest.raises(ValidationError, match="unknown profile"):
         AiPreferences(profiles={"a": _profile(fallback="zz")})
     with pytest.raises(ValidationError, match="itself"):

@@ -22,15 +22,14 @@ from .defaults import (
     pref_field,
     seed_default_profiles,
 )
+from .fallbacks import MAX_FALLBACKS, fallback_chain
 from .jobs import JOB_PRESETS, JobPreset
 from .models_ai import (
     AI_LOCAL_SERVER_KINDS,
-    AI_MAX_FALLBACKS,
     AI_PLAN_PROVIDERS,
     AiPreferences,
     AiProfile,
     LocalServerSettings,
-    ai_fallback_chain,
     check_ai_model_id,
 )
 from .models_channels import ChannelsPreferences
@@ -77,7 +76,7 @@ from .models_search import (
 )
 from .models_voice import (
     VOICE_PROFILE_ID,
-    VOICE_PROMPT,
+    VOICE_PROMPTS,
     VOICE_PROVIDERS,
     VoicePreferences,
     VoiceProfile,
@@ -150,9 +149,8 @@ __all__ = [
     "GraphPreferences",
     # AI asks (Phase 7a)
     "AI_LOCAL_SERVER_KINDS",
-    "AI_MAX_FALLBACKS",
     "VOICE_PROFILE_ID",
-    "VOICE_PROMPT",
+    "VOICE_PROMPTS",
     "VOICE_PROVIDERS",
     "VoicePreferences",
     "VoiceProfile",
@@ -160,8 +158,9 @@ __all__ = [
     "AI_PLAN_PROVIDERS",
     "AiPreferences",
     "AiProfile",
+    "MAX_FALLBACKS",
     "LocalServerSettings",
-    "ai_fallback_chain",
+    "fallback_chain",
     "check_ai_model_id",
     # Hiro's jobs (Phase 7b step 5)
     "JOB_PRESETS",

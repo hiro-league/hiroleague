@@ -26,6 +26,7 @@
   } from '$lib/api/voice';
   import { cn } from '$lib/utils';
   import { money, withTag } from './voice-format';
+  import { providerOf } from './voice-rules';
 
   let {
     editing,
@@ -51,13 +52,16 @@
   let error = $state<string | null>(null);
   let textEl = $state<HTMLTextAreaElement | null>(null);
 
+  const nameOf = (model: string) => catalog?.providers[providerOf(model)]?.name ?? providerOf(model);
   const maxChars = $derived(catalog?.max_chars ?? 4096);
   const others = $derived(profiles.filter((p) => p.id !== editing.id));
   const picked = $derived(others.find((p) => p.id === tryWith));
+  // The speech server in the home makes sounds of no tags
+  const hasTags = $derived(providerOf(picked?.model ?? editing.fields.model) !== 'audio_cpp');
   const speaker = $derived(
     picked
-      ? { name: picked.label, provider: 'Google', voice: picked.voice_label || picked.voice }
-      : { name: editing.fields.label, provider: 'Google', voice: editing.fields.voice_label || editing.fields.voice }
+      ? { name: picked.label, provider: nameOf(picked.model), voice: picked.voice_label || picked.voice }
+      : { name: editing.fields.label, provider: nameOf(editing.fields.model), voice: editing.fields.voice_label || editing.fields.voice }
   );
   const editingLabel = $derived(
     `${editing.fields.label || 'New profile'}, as it is in the editor${editing.dirty || !editing.id ? ' (not saved)' : ''}`
@@ -125,7 +129,7 @@
 
     <textarea rows="3" bind:this={textEl} bind:value={text} placeholder="Type something to say"></textarea>
 
-    <div class="grid gap-1.5">
+    {#if hasTags}<div class="grid gap-1.5">
       <div class="flex flex-wrap items-center gap-1">
         <span class="mr-1 text-xs text-muted-foreground">Sound tags</span>
         {#each shownTags as t (t)}
@@ -146,9 +150,9 @@
         </div>
       {/if}
       <p class="text-xs text-muted-foreground">
-        Inserted where the cursor is. Gemini makes the sound at that point; keep tags in English even in other languages.
+        Inserted where the cursor is. The voice makes the sound at that point; keep tags in English even in other languages.
       </p>
-    </div>
+    </div>{/if}
 
     <div class="flex flex-wrap items-center gap-3">
       <Button onclick={generate} disabled={!text.trim() || tooLong || generating || !speaker.voice}>
@@ -178,7 +182,7 @@
           <Badge variant="outline">{t.provider}</Badge>
           <span class="text-xs text-muted-foreground">
             {t.clip.seconds.toFixed(1)} s · {Math.max(1, Math.round(t.clip.bytes / 1024))} KB · made in {t.clip.took_s.toFixed(1)} s ·
-            <span title={t.clip.cost_exact ? 'From the usage Gemini reported' : 'Estimated'}>{money(t.clip.cost_usd, t.clip.cost_exact)}</span>
+            <span title={t.clip.cost_exact ? 'From the usage the provider reported' : 'Estimated'}>{money(t.clip.cost_usd, t.clip.cost_exact)}</span>
           </span>
           <span class="ml-auto flex items-center gap-1">
             {#if recipient}

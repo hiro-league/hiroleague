@@ -35,15 +35,20 @@ class VoiceError(Exception):
         self.status = status
 
 
-async def send(method: str, url: str, *, provider: str, timeout: float = 90, **kwargs: Any) -> httpx.Response:
-    """The provider's answer (below 400), or VoiceError saying what went wrong (module notes)."""
+async def send(
+    method: str, url: str, *, provider: str, timeout: float = 90, connect_timeout: float | None = None,
+    attempts: int = ATTEMPTS, away: str = "the API", **kwargs: Any,
+) -> httpx.Response:
+    """The provider's answer (below 400), or VoiceError saying what went wrong (module notes). A home server is asked
+    once (``attempts``), with a short ``connect_timeout``: its machine may just be off. ``away`` names what didn't answer."""
     repeatable = method.upper() in REPEATABLE
     what = f"{provider}: {method.upper()} {httpx.URL(url).path}"  # the path only: a query may hold a key
-    for attempt in range(1, ATTEMPTS + 1):
-        last = attempt == ATTEMPTS
+    limits = httpx.Timeout(timeout, connect=connect_timeout or timeout)
+    for attempt in range(1, attempts + 1):
+        last = attempt == attempts
         started = time.monotonic()
         try:
-            async with httpx.AsyncClient(timeout=timeout) as client:
+            async with httpx.AsyncClient(timeout=limits) as client:
                 r = await client.request(method, url, **kwargs)
         except httpx.TransportError as exc:  # timeouts and dropped connections too
             sent = not isinstance(exc, NOT_SENT)
@@ -53,7 +58,7 @@ async def send(method: str, url: str, *, provider: str, timeout: float = 90, **k
                     "(and billed) already"
                 ) from exc
             if last:
-                raise VoiceError(f"{provider}: could not reach the API ({type(exc).__name__})") from exc
+                raise VoiceError(f"{provider}: could not reach {away} ({type(exc).__name__})") from exc
             log.warning(f"⚠️ {what} — {type(exc).__name__}, trying again")
         except httpx.HTTPError as exc:  # not the connection: a body that doesn't decode, too many redirects
             raise VoiceError(f"{provider}: {type(exc).__name__}: {exc}") from exc
@@ -71,7 +76,8 @@ async def send(method: str, url: str, *, provider: str, timeout: float = 90, **k
 
 def _error_message(r: httpx.Response) -> str:
     try:
-        err = r.json().get("error")
+        body = r.json()
+        err = body.get("error") or body.get("detail")  # ElevenLabs puts its words under "detail"
         message = err.get("message") if isinstance(err, dict) else err
     except (ValueError, AttributeError):
         message = None

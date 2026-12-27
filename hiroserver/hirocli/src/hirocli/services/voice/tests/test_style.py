@@ -32,7 +32,7 @@ ACCENT = "# Directions\nAccent: American (Gen)."
 
 
 def _profile(**fields: Any) -> VoiceProfile:
-    return VoiceProfile(label="Hiro", model="google:gemini-3.8-flash-tts", voice="kore", **{"style": STYLE, **fields})
+    return VoiceProfile(**{"label": "Hiro", "model": "google:gemini-3.8-flash-tts", "voice": "kore", "style": STYLE, **fields})
 
 
 def _felt(feeling: str | None, strength: float = 0.5, action: str = "", when: str = "during") -> dict[str, Any]:
@@ -74,6 +74,24 @@ def test_a_profile_with_no_prompt_of_its_own_is_told_its_style_alone() -> None:
 
 def test_a_prompt_with_no_place_for_the_feeling_keeps_its_style() -> None:
     assert told(_profile(prompt="Say it so. {style}"), _felt("sad")) == f"Say it so. {STYLE}"
+
+
+@pytest.mark.parametrize(("expression", "words"), [
+    (None, "[bright, sunny, inviting]"),
+    (_felt("empathetic", 0.9), "[very empathetic]"),
+    (_felt("playful", action="laughing"), "[playful, laughing as you speak]"),
+    (_felt("neutral", action="laughing"), "[bright, sunny, inviting] [laughing as you speak]"),
+])
+def test_elevenlabs_is_told_in_tags_with_the_feelings_name_alone(expression: dict[str, Any] | None, words: str) -> None:
+    fields = {"model": "elevenlabs:eleven_v4_turbo", "style": "bright, sunny, inviting"}
+    assert told(_profile(**fields), expression) == words
+    # A tag the owner adds to the prompt is always there
+    owners = _profile(**fields, prompt="[slow, relaxed pace]\n[{style}]\n[{feeling}, {action}]")
+    assert told(owners, expression) == f"[slow, relaxed pace] {words}"
+
+
+def test_a_tag_with_nothing_in_it_is_left_out() -> None:
+    assert told(_profile(model="elevenlabs:eleven_v4", style="")) == ""
 
 
 def test_what_is_filled_in_is_left_as_it_is() -> None:

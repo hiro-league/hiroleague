@@ -31,7 +31,8 @@ from ..credential_store import CredentialStore
 from .defaults import ThinkingLevel
 from .jobs import job_preset, job_profile_in_use, job_profile_ref
 from .models import WorkspacePreferences
-from .models_ai import AI_PLAN_PROVIDERS, AiProfile, ai_fallback_chain
+from .fallbacks import fallback_chain
+from .models_ai import AI_PLAN_PROVIDERS, AiProfile
 from .models_listen import ListenProfile
 
 if TYPE_CHECKING:
@@ -154,7 +155,7 @@ def resolve_profile_model(
     """The first profile in ``profile_id``'s fallback chain whose model is available and, with ``limits``, within
     its limit; else None."""
     profiles = prefs.ai.profiles
-    for pid in ai_fallback_chain(profiles, profile_id):
+    for pid in fallback_chain(profiles, profile_id):
         profile = profiles[pid]
         if profile.is_plan:
             logger.debug("AI profile skipped for a job — plan tool model", extra={"profile": pid})
@@ -446,7 +447,7 @@ def resolve_character_llm(
 
 
 def voice_profile_usable(profile: "VoiceProfile", store: CredentialStore | None) -> bool:
-    """Whether the voice profile's provider has a key set (the engine reads it from the same store)."""
+    """Whether the voice profile's provider is set up: its key or its address (the engine reads the same store)."""
     return store is not None and store.is_configured(profile.provider)
 
 
@@ -458,8 +459,8 @@ def resolve_character_voice(
     workspace_id: str | None = None,
     credential_store: CredentialStore | None = None,
 ) -> ResolvedVoice | None:
-    """The voice a reply is spoken with: the character's first voice profile whose provider has a key,
-    else ``voice.hiro_profile`` (when its provider has one), else None (no voice reply)."""
+    """The voice a reply is spoken with: the character's first voice profile whose provider is set up, or its first
+    fallback that is, else ``voice.hiro_profile`` the same way, else None (no voice reply)."""
     store = _resolve_credential_store(
         workspace_path,
         workspace_id=workspace_id,
@@ -468,16 +469,20 @@ def resolve_character_voice(
     )
     profiles = prefs.voice.profiles
     for pid in dict.fromkeys(p for p in profile_ids if p):
-        profile = profiles.get(pid)
-        if profile is None:
+        if pid not in profiles:
             logger.warning("⚠️ Character voice profile missing — skipped", extra={"profile": pid})
             continue
-        if voice_profile_usable(profile, store):
-            return ResolvedVoice(profile_id=pid, profile=profile, source="character")
-    hiro = prefs.voice.hiro_profile
-    if hiro and hiro in profiles and voice_profile_usable(profiles[hiro], store):
-        return ResolvedVoice(profile_id=hiro, profile=profiles[hiro], source="hiro")
+        for usable in usable_voices(prefs, pid, store):
+            return ResolvedVoice(profile_id=usable, profile=profiles[usable], source="character")
+    for usable in usable_voices(prefs, prefs.voice.hiro_profile or "", store):
+        return ResolvedVoice(profile_id=usable, profile=profiles[usable], source="hiro")
     return None
+
+
+def usable_voices(prefs: WorkspacePreferences, profile_id: str, store: CredentialStore | None) -> list[str]:
+    """The voice profile and its fallbacks, in order, without those whose provider isn't set up."""
+    profiles = prefs.voice.profiles
+    return [pid for pid in fallback_chain(profiles, profile_id) if voice_profile_usable(profiles[pid], store)]
 
 
 def unknown_character_profiles(

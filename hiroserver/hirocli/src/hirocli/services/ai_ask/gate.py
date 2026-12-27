@@ -242,9 +242,9 @@ def check(workspace_path: Path, payer: Payer, billing: str) -> None:
 
 def billing_of(model_id: str) -> str:
     """Who pays a model's calls: ``local`` for a home server's (free), else ``api`` (a provider's key)."""
-    from ...domain.discovered_models import DISCOVERABLE_LOCAL_PROVIDERS
+    from ...domain.discovered_models import LOCAL_SERVERS
 
-    return "local" if model_id.partition(":")[0] in DISCOVERABLE_LOCAL_PROVIDERS else "api"
+    return "local" if model_id.partition(":")[0] in LOCAL_SERVERS else "api"
 
 
 # One writer for ai_calls in this process (a table written all day has one writer): the calls are written in order,

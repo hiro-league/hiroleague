@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * A local server's dialog (LM Studio / Ollama), opened from its Providers row (same shape as the
+   * A local server's dialog (LM Studio / Ollama / audio.cpp), opened from its Providers row (same shape as the
    * plan-tool dialog): status, its models with what is loaded (and what Hiro loaded, idle how long),
    * and its settings — address, minutes before an idle model Hiro loaded is unloaded, and for LM
    * Studio the context and batch Hiro loads models with. Save (`PUT`) then checks; Check checks now.
@@ -26,6 +26,11 @@
   const status = $derived(server ? serverStatus(server) : null);
   const usedBy = $derived(id ? ai.profilesOnProvider(id) : []);
   const checking = $derived(id ? ai.serverChecking(id) : false);
+  const ADDRESS_HINT = {
+    lm_studio: 'e.g. http://192.168.1.90:1234',
+    ollama: 'e.g. http://127.0.0.1:11434',
+    audio_cpp: 'e.g. http://192.168.1.90:8080'
+  } as const;
   const BADGE = { ok: 'success', warn: 'warning', off: 'secondary' } as const;
 </script>
 
@@ -85,7 +90,7 @@
       {/if}
 
       <div class="grid gap-3">
-        <Field label="Address" for="{uid}-address" hint={id === 'lm_studio' ? 'e.g. http://192.168.1.90:1234' : 'e.g. http://127.0.0.1:11434'}>
+        <Field label="Address" for="{uid}-address" hint={ADDRESS_HINT[id]}>
           <Input id="{uid}-address" bind:value={ai.serverDraft.baseUrl} placeholder="http://" />
         </Field>
         <div class="grid items-start gap-3 sm:grid-cols-3">

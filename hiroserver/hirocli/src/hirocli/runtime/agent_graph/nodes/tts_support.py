@@ -25,6 +25,7 @@ def build_tts_usage(speech: Any, *, provider: str, model: str, style: str, text:
     """Usage counters for a spoken reply from the provider's ``Speech`` (tokens as Gemini reported them)."""
     return {
         "input_tokens": estimate_text_tokens(text),
+        "tts_chars": speech.chars or len(text),  # the letters paid for, tags included, when they are what is paid
         "tts_text_tokens": int(getattr(speech, "tokens_in", 0) or 0) or None,
         "tts_audio_tokens": int(getattr(speech, "tokens_out", 0) or 0) or None,
         "tts_audio_seconds": float(getattr(speech, "seconds", 0.0) or 0.0),
@@ -70,7 +71,7 @@ def build_tts_attachment_and_payload(
         "provider": provider,
         "model": model,
         "voice": profile.voice,
-        "input_characters": len(text),
+        "input_characters": usage_counts["tts_chars"],
         "input_text_tokens": usage_counts["tts_text_tokens"] or usage_counts["input_tokens"],
         "output_audio_tokens": usage_counts["tts_audio_tokens"] or 0,
         "generated_audio_seconds": usage_counts["tts_audio_seconds"],

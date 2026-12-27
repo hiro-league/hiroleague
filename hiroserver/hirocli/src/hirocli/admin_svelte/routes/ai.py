@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.routes.extensions import _live_manager
-from hirocli.domain.discovered_models import DISCOVERABLE_LOCAL_PROVIDERS, list_discovered_models
+from hirocli.domain.discovered_models import DISCOVERABLE_LOCAL_PROVIDERS, LOCAL_SERVERS, list_discovered_models
 from hirocli.domain.workspace import WorkspaceError, resolve_workspace
 from hirocli.runtime.preferences_runtime import PreferencePathError
 from hirocli.tools.ai import (
@@ -107,12 +107,12 @@ async def ai_profile_restore_default(profile_id: str, workspace_id: WorkspaceIdD
 
 @ai_router.get("/ai/local-models")
 async def ai_local_models(workspace_id: WorkspaceIdDep) -> Any:
-    """The models local servers last reported (offered as lm_studio:<name> / ollama:<name>)."""
+    """The chat models local servers last reported (offered as lm_studio:<name> / ollama:<name>)."""
     path = _workspace_path(workspace_id)
     if path is None:
         return api_failure("No workspace selected.")
     models = await run_in_threadpool(list_discovered_models, path)
-    return _ok({"models": [{**asdict(m), "id": m.id} for m in models]})
+    return _ok({"models": [{**asdict(m), "id": m.id} for m in models if m.provider_id in DISCOVERABLE_LOCAL_PROVIDERS]})
 
 
 @ai_router.post("/ai/try")
@@ -284,7 +284,7 @@ async def ai_plans_update(body: PlanUpdateBody, workspace_id: WorkspaceIdDep) ->
 
 @ai_router.get("/ai/local-servers")
 async def ai_local_servers(workspace_id: WorkspaceIdDep) -> Any:
-    """Both local server kinds (up/down, models, loaded, settings), as they answered in the last moments."""
+    """Every local server kind (up/down, models, loaded, settings), as they answered in the last moments."""
     if not workspace_id:
         return api_failure("No workspace selected.")
     # Checked side by side: a server whose machine is off waits out the list timeout (5 s), and
@@ -292,7 +292,7 @@ async def ai_local_servers(workspace_id: WorkspaceIdDep) -> Any:
     results = await asyncio.gather(
         *(
             _run_tool(LocalServerCheckTool().execute, provider_id=pid, fresh=False, workspace=workspace_id)
-            for pid in DISCOVERABLE_LOCAL_PROVIDERS
+            for pid in LOCAL_SERVERS
         )
     )
     # Step 1d fix: _run_tool answers the data itself or the failure response; there is no

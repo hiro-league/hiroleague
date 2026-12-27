@@ -47,6 +47,7 @@ import {
 import { listCatalogModels, type CatalogModelRow, type CatalogProviderRow } from '$lib/api/catalog';
 import type { AiProfile as AiProfilePrefs } from '$lib/api/generated/preferences.generated';
 import { patchPreferences } from '$lib/api/preferences';
+import { listVoiceProfiles } from '$lib/api/voice';
 import { DAILY_LIMIT_DEFAULT } from '$lib/catalog/daily-limit';
 import type { Notify } from '$kit/ui/toast.svelte';
 import {
@@ -62,7 +63,9 @@ import {
   aiProvidersFromCatalog,
   checkDraftFallback,
   findModel,
+  chatModelsOf,
   LOCAL_SERVER_KIND_LABELS,
+  SPEECH_SERVER_IDS,
   PLAN_HOSTING,
   profileIdFor,
   TEMPERATURE_IGNORED,
@@ -155,6 +158,8 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
 
   // ── local servers ─────────────────────────────────────────────────────
   let servers = $state<LocalServerStatus[]>([]);
+  /** The voice profiles too: a server in the home may be used by one of them alone. */
+  let voices = $state<{ name: string; model: string }[]>([]);
   let serversLoading = $state(true);
   /** Counts the reads and the checks: an answer asked for before the latest of them is dropped. */
   let serversTurn = 0;
@@ -190,11 +195,12 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
       .map((t): CatalogProviderRow => ({ id: t.id, display_name: t.name, hosting: PLAN_HOSTING }))
   ]);
 
-  /** Configured in the workspace, local servers with an address, and signed-in plan tools. */
+  /** Configured in the workspace, local servers with an address (one that speaks: an address given), and signed-in plan
+   *  tools. */
   const pickerActiveIds = $derived(
     new Set([
       ...catalog.configuredWorkspaceProviderIds,
-      ...servers.filter((s) => s.configured || s.base_url).map((s) => s.provider_id),
+      ...servers.filter((s) => s.configured || (s.base_url && !SPEECH_SERVER_IDS.has(s.provider_id))).map((s) => s.provider_id),
       ...plans.filter((t) => t.signed_in).map((t) => t.id)
     ])
   );
@@ -281,13 +287,20 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
     }
   }
 
+  /** Says nothing when it can't be read: it only fills "Used by". Not on the servers' clock: the core asks each
+   *  provider for its voices. */
+  async function loadVoices() {
+    const answer = await listVoiceProfiles().catch(() => null);
+    if (answer) voices = answer.profiles.map((p) => ({ name: p.label, model: p.model }));
+  }
+
   async function loadServers() {
     const mine = ++serversTurn;
     try {
       const payload = await listLocalServers();
       if (mine !== serversTurn) return;
       servers = payload.servers;
-      localModels = servers.flatMap((s) => s.models);
+      localModels = chatModelsOf(servers);
       serversError = null;
     } catch (err) {
       serversError = errorMessage(err);
@@ -297,7 +310,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   }
 
   async function initialize() {
-    await Promise.all([loadCatalog(), loadProfiles(), loadUses(), loadPlans(), loadServers()]);
+    await Promise.all([loadCatalog(), loadProfiles(), loadUses(), loadPlans(), loadServers(), loadVoices()]);
   }
 
   /** The servers and the plan tools again, quietly; not while one is being checked, saved or signed in or out. */
@@ -590,6 +603,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
 
   function openProviderDialog(id: string) {
     dialogProviderId = id;
+    void loadVoices();
     const server = servers.find((s) => s.provider_id === id);
     if (server) {
       serverDraft = {
@@ -624,7 +638,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
     servers = servers.some((s) => s.provider_id === next.provider_id)
       ? servers.map((s) => (s.provider_id === next.provider_id ? next : s))
       : [...servers, next];
-    localModels = servers.flatMap((s) => s.models);
+    localModels = chatModelsOf(servers);
   }
 
   async function checkServer(id: string) {
@@ -654,7 +668,7 @@ export function createAiController(notify: Notify, catalog: AiCatalogSource) {
   }
 
   function profilesOnProvider(id: string): string[] {
-    return profiles.filter((p) => p.model.startsWith(`${id}:`)).map((p) => p.name);
+    return [...profiles, ...voices].filter((p) => p.model.startsWith(`${id}:`)).map((p) => p.name);
   }
 
   // ── plan tools ────────────────────────────────────────────────────────

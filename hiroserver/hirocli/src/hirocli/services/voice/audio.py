@@ -32,6 +32,27 @@ def wav_to_pcm(data: bytes) -> tuple[bytes, int]:
         return w.readframes(w.getnframes()), w.getframerate()
 
 
+def decoded(data: bytes) -> tuple[bytes, int]:
+    """(16-bit mono PCM, sample rate) from a sound file of any kind PyAV reads (a provider's MP3 sample, a clip the
+    owner gives). ValueError when it holds no sound."""
+    out, rate = bytearray(), 0
+    try:
+        with av.open(io.BytesIO(data)) as file:
+            stream = file.streams.audio[0]
+            rate = stream.rate
+            resampler = av.AudioResampler(format="s16", layout="mono", rate=rate)
+            for frame in file.decode(stream):
+                for part in resampler.resample(frame):
+                    out += bytes(part.planes[0])[: part.samples * 2]
+            for part in resampler.resample(None):
+                out += bytes(part.planes[0])[: part.samples * 2]
+    except (av.FFmpegError, IndexError) as exc:
+        raise ValueError("not a sound file") from exc
+    if not out:
+        raise ValueError("no sound in the file")
+    return bytes(out), rate
+
+
 def to_ogg_opus(pcm: bytes, rate: int = PCM_RATE) -> bytes:
     """OGG/Opus as WhatsApp records voice notes: mono, 48 kHz, 32 kbps, tuned for speech."""
     frame = av.AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
@@ -80,18 +101,21 @@ def _levels(samples: array.array[int], window: int) -> list[float]:
     return out
 
 
-def join(pieces: list[bytes], rate: int = PCM_RATE) -> tuple[bytes, list[tuple[int, int]]]:
+def join(pieces: list[bytes], rate: int = PCM_RATE) -> tuple[bytes, list[tuple[int, int, int]]]:
     """Clips of one voice said apart, as one: each without the silence at its ends (0.1 to 0.7 s of it, of a length
     that changes from clip to clip), all brought to their mean loudness (they came up to 5 dB apart), and
-    ``JOIN_PAUSE_S`` between two. Answers the clip and where each piece is in it, in ms."""
+    ``JOIN_PAUSE_S`` between two. Answers the clip and, for each piece, where it starts and ends in it and how much
+    was cut from its own start, in ms."""
     window = max(1, round(rate * _WINDOW_S))
     cut: list[array.array[int]] = []
+    lead: list[int] = []  # the samples cut from each piece's start
     loud: list[float | None] = []  # each piece's loudness in dB, over its spoken windows; None for a silent one
     for pcm in pieces:
         samples = _samples(pcm)
         levels = _levels(samples, window)
         peak = max(levels, default=0.0)
         heard = [i for i, level in enumerate(levels) if level > max(peak * 0.02, 40.0)]
+        lead.append(heard[0] * window if heard else 0)
         if heard:
             samples = samples[heard[0] * window : (heard[-1] + 1) * window]
         spoken = [level for level in levels if level > peak * 0.05]
@@ -101,13 +125,13 @@ def join(pieces: list[bytes], rate: int = PCM_RATE) -> tuple[bytes, list[tuple[i
     mean = sum(known) / len(known) if known else 0.0
     pause = array.array("h", bytes(2 * round(rate * JOIN_PAUSE_S)))
     out, spans = array.array("h"), []
-    for at, (samples, level) in enumerate(zip(cut, loud, strict=True)):
+    for at, (samples, level, before) in enumerate(zip(cut, loud, lead, strict=True)):
         if at:
             out.extend(pause)
         start = len(out)
         gain = 1.0 if level is None else 10 ** ((mean - level) / 20)
         out.extend(array.array("h", (max(-_LOUDEST, min(_LOUDEST, round(v * gain))) for v in samples)))
-        spans.append((round(start / rate * 1000), round(len(out) / rate * 1000)))
+        spans.append((round(start / rate * 1000), round(len(out) / rate * 1000), round(before / rate * 1000)))
     return out.tobytes(), spans
 
 

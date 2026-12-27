@@ -4,13 +4,17 @@
 //
 // A voice is made in pieces, and the core keeps what each piece says and where it is in the sound: the words are spread
 // inside their own piece, so an estimate can't drift past it, and the subtitles are the words really said (the voice
-// leaves out links, marks and emoji). A voice kept without its pieces has its message's words spread over all of it.
+// leaves out links, marks and emoji). A provider that tells when it says each word has them there, not spread. A voice kept without its pieces has its message's words spread over all of it.
 // Pure, tested in speech-timeline.test.ts.
 import { speechTiming, wordsOf, type MouthBeat, type SpokenWord } from './mouth-track';
 import { retimed, subtitlesOf } from './subtitles';
 
-/** What one piece of a voice says, and where it is in the sound (ms). */
-export type SpokenPiece = { text: string; start_ms: number; end_ms: number };
+/** One word as the voice said it, and where it is in the sound (ms). */
+type TimedWord = { text: string; start_ms: number; end_ms: number };
+
+/** What one piece of a voice says, and where it is in the sound (ms); `words`: each word's own time, when the provider
+ *  tells it. */
+export type SpokenPiece = TimedWord & { words?: TimedWord[] };
 
 /** One subtitle: its words and the mouth's beats for them, all in the message's own time (seconds). It stays up until
  *  the next one. */
@@ -33,9 +37,22 @@ export function piecesOf(metadata: Record<string, unknown> | undefined): SpokenP
     if (start < from || end <= start) return null;
     from = end;
     const said = text.replace(SOUND_TAG, ' ').trim();
-    if (said) pieces.push({ text: said, start_ms: start, end_ms: end });
+    const words = timedWordsOf(p.words);
+    if (said) pieces.push({ text: said, start_ms: start, end_ms: end, ...(words && { words }) });
   }
   return pieces.length ? pieces : null;
+}
+
+/** A piece's word times, when each one can be used and they go forward. */
+function timedWordsOf(kept: unknown): TimedWord[] | null {
+  if (!Array.isArray(kept) || !kept.length) return null;
+  let from = 0;
+  for (const w of kept as Partial<TimedWord>[]) {
+    if (typeof w?.text !== 'string' || typeof w.start_ms !== 'number' || typeof w.end_ms !== 'number') return null;
+    if (w.start_ms < from || w.end_ms < w.start_ms) return null;
+    from = w.start_ms;
+  }
+  return kept as TimedWord[];
 }
 
 /** Every word shown, in order, however long the subtitles are: what the words' sounds are asked for. */
@@ -49,14 +66,44 @@ function lineOf(text: string, start: number, seconds: number, sounds: readonly s
   return { n: 0, start, words: words.map(moved), beats: beats.map(moved) };
 }
 
-/** A piece's subtitles, their words spread over the piece as one run: a cut between two of them is no pause. */
+const lettersOf = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/** A piece's words at the times the voice said them, each one's beats fitted to its own; null when the words shown
+ *  aren't the ones it tells, so that none is lit at another's time. */
+function atTheirTimes(spread: SpokenLine, times: readonly TimedWord[]): SpokenLine | null {
+  const told = times.filter((t) => lettersOf(t.text));
+  const words: SpokenWord[] = [];
+  const beats: MouthBeat[] = [];
+  let n = 0;
+  let at = spread.start;
+  for (const [i, word] of spread.words.entries()) {
+    const letters = lettersOf(word.text);
+    if (!letters) {
+      words.push({ ...word, at }); // a sign alone ("—") is not said: it goes with the word before it
+      continue;
+    }
+    const time = told[n++];
+    if (!time || lettersOf(time.text) !== letters) return null;
+    at = time.start_ms / 1000;
+    words.push({ ...word, at });
+    const next = spread.words[i + 1]?.at ?? Infinity;
+    const own = spread.beats.filter((b) => b.at >= word.at && b.at < next);
+    const dur = (time.end_ms - time.start_ms) / 1000 / own.length;
+    beats.push(...own.map((b, k) => ({ ...b, at: at + k * dur, dur })));
+  }
+  return n === told.length ? { ...spread, words, beats } : null;
+}
+
+/** A piece's subtitles, their words spread over the piece as one run (a cut between two of them is no pause),
+ *  or at their own times when the voice tells them. */
 function linesOfPiece(piece: SpokenPiece, max: number, sounds: readonly string[]): SpokenLine[] {
   const texts = subtitlesOf(piece.text, max).map((s) => s.text);
   const all = texts.join(' ');
   // A piece ends with its last sound: the pause its full stop would make is after it, not in it
   const last = speechTiming(all, 1, sounds).beats.at(-1);
   const seconds = (piece.end_ms - piece.start_ms) / 1000 / (last ? last.at + last.dur : 1);
-  const whole = lineOf(all, piece.start_ms / 1000, seconds, sounds);
+  const spread = lineOf(all, piece.start_ms / 1000, seconds, sounds);
+  const whole = (piece.words && atTheirTimes(spread, piece.words)) ?? spread;
   let w = 0;
   const cuts = texts.map((t) => whole.words.slice(w, (w += wordsOf(t).length)));
   return cuts.map((words, i) => {

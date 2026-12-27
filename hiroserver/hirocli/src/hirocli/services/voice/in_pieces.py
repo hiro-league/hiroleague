@@ -20,16 +20,14 @@ from ...domain.preferences import VoiceProfile
 from ..ai_ask.gate import Payer
 from . import audio, engine
 from .kit import Speech
+from .providers import PROVIDERS
 from .spoken import pieces
-
-# How many pieces are made at once: a reply of about 40 seconds
-AT_ONCE = 6
 
 
 @dataclass(frozen=True)
 class Said:
-    """The whole clip (``speech``: its seconds, tokens and cost are what every piece used) and where each piece is in
-    it: ``[{"text", "start_ms", "end_ms"}]``."""
+    """The whole clip (``speech``: its seconds, tokens, letters and cost are what every piece used) and where each piece
+    is in it: ``[{"text", "start_ms", "end_ms"}]``, with its ``words``, each the same way, when the provider tells."""
 
     speech: Speech
     pieces: list[dict[str, Any]]
@@ -43,7 +41,7 @@ async def say(workspace_path: Path, profile: VoiceProfile, text: str, payer: Pay
     """``text`` (already what is said aloud, ``spoken``) in ``profile``'s voice, through the AI gate; raises the first
     piece's failure."""
     parts = pieces(text) or [text]
-    turns, failed = asyncio.Semaphore(AT_ONCE), asyncio.Event()
+    turns, failed = asyncio.Semaphore(PROVIDERS[profile.provider].at_once), asyncio.Event()
 
     async def one(part: str) -> Speech:
         async with turns:
@@ -66,7 +64,7 @@ def _joined(parts: list[str], speeches: list[Speech]) -> Said:
     """The pieces' speeches as one (blocking: it goes over every sample)."""
     first = speeches[0]
     if len(speeches) == 1:
-        spans, pcm = [(0, _ms(first.pcm, first.rate))], first.pcm
+        spans, pcm = [(0, _ms(first.pcm, first.rate), 0)], first.pcm
     else:
         if any(s.rate != first.rate for s in speeches):
             raise ValueError("The pieces of a voice came at different sample rates")
@@ -76,13 +74,22 @@ def _joined(parts: list[str], speeches: list[Speech]) -> Said:
         pcm, first.rate, sum(s.seconds for s in speeches),
         None if None in costs else sum(c for c in costs if c is not None),
         cost_exact=all(s.cost_exact for s in speeches),
-        tokens_in=sum(s.tokens_in for s in speeches), tokens_out=sum(s.tokens_out for s in speeches))
-    return Said(whole, [{"text": text, "start_ms": start, "end_ms": end}
-                        for text, (start, end) in zip(parts, spans, strict=True)])
+        tokens_in=sum(s.tokens_in for s in speeches), tokens_out=sum(s.tokens_out for s in speeches),
+        chars=sum(s.chars for s in speeches))
+    return Said(whole, [_piece(text, speech, *span) for text, speech, span in zip(parts, speeches, spans, strict=True)])
+
+
+def _piece(text: str, speech: Speech, start: int, end: int, cut: int) -> dict[str, Any]:
+    """One piece in the whole clip; its words are told in its own time, which began ``cut`` ms before it does here."""
+    piece: dict[str, Any] = {"text": text, "start_ms": start, "end_ms": end}
+    if speech.words:
+        piece["words"] = [{"text": w.text, "start_ms": min(end, max(start, start + w.start_ms - cut)),
+                           "end_ms": min(end, max(start, start + w.end_ms - cut))} for w in speech.words]
+    return piece
 
 
 def _ms(pcm: bytes, rate: int) -> int:
     return round(audio.pcm_seconds(pcm, rate) * 1000)
 
 
-__all__ = ["AT_ONCE", "Said", "say"]
+__all__ = ["Said", "say"]

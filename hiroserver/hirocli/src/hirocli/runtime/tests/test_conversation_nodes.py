@@ -369,6 +369,40 @@ async def test_one_piece_that_fails_leaves_the_reply_with_no_voice(tmp_path, mon
 
 
 @pytest.mark.asyncio
+async def test_a_voice_that_cant_speak_hands_the_reply_to_its_fallback(tmp_path, monkeypatch, caplog) -> None:
+    from hirocli.domain.preferences import VoiceProfile
+    from hirocli.domain.preferences.resolvers import ResolvedVoice
+    from hirocli.services.voice import VoiceError, engine
+
+    class NoLettersLeft(FakeVoiceEngine):
+        async def synthesize(self, workspace_path, profile, text, payer=None):
+            if profile.provider == "elevenlabs":
+                self.refused = (told(profile), payer.profile_id)
+                raise VoiceError("ElevenLabs: no letters left this month")
+            return await super().synthesize(workspace_path, profile, text, payer)
+
+    eleven = {"label": "Hiro", "model": "elevenlabs:eleven_v4_turbo", "voice": "v1", "style": "bright", "fallback": "gemini"}
+    runtime = WorkspacePreferencesRuntime(tmp_path)
+    runtime.update_many({"voice.profiles": {
+        "gemini": {"label": "Gemini", "model": "google:gemini-3.8-flash-tts", "voice": "kore"}, "hiro": eleven}})
+    ensure_data_db(tmp_path)
+    picked = ResolvedVoice(profile_id="hiro", profile=VoiceProfile.model_validate(eleven), source="hiro")
+    monkeypatch.setattr("hirocli.domain.preferences.resolve_character_voice", lambda *a, **k: picked)
+    fake = NoLettersLeft(seconds=0.2)
+    monkeypatch.setattr(engine, "synthesize", fake.synthesize)
+    tts = _tts(tmp_path, prefs=runtime)
+    tts.services.felt.give("reply-1", {"feeling": "excited", "strength": 0.8})
+    events: list[dict] = []
+    result = await tts.tts_node({"inbound_id": "in-1", "chat_channel_id": 3, "character_id": "hiro", "reply_id": "reply-1",
+                                 "reply_text": "All done.", "voice_feels": True}, events.append)
+    # Each voice is told the feeling in its own way
+    assert fake.refused == ("[very excited]", "hiro")
+    assert told(fake.calls[0][0]) == "# Feeling\nvery excited, thrilled"
+    [payload] = [e["payload"] for e in events if e["event"] == GRAPH_TTS_COMPLETED]
+    assert (payload["provider"], payload["voice"]) == ("google", "kore") and result["reply_audio"]
+    assert any("Gemini speaks instead" in r.getMessage() for r in caplog.records)
+
+
 @pytest.mark.asyncio
 async def test_a_feeling_that_comes_too_late_leaves_the_voice_without_one(tmp_path, monkeypatch) -> None:
     import time

@@ -38,7 +38,7 @@
   const isHiroVoice = (r: VoiceProfileRow) => ctrl.hiroProfile === r.id;
   const sourcesOf = (r: VoiceProfileRow) =>
     new Set([...(isHiroVoice(r) ? [HIRO] : []), ...r.used_by.map((k) => title(k.split(':')[0]))]);
-  const isUnused = (r: VoiceProfileRow) => !r.used_by.length && !isHiroVoice(r);
+  const isUnused = (r: VoiceProfileRow) => !r.used_by.length && !isHiroVoice(r) && !ctrl.standsInFor(r.id).length;
   const sources = $derived(
     [...new Set(ctrl.profiles.flatMap((r) => [...sourcesOf(r)]))].sort((a, b) =>
       a === HIRO ? -1 : b === HIRO ? 1 : a.localeCompare(b)
@@ -58,7 +58,7 @@
         : ctrl.profiles.filter((r) => sourcesOf(r).has(source))
   );
   const usedByLine = (r: VoiceProfileRow) =>
-    [...(isHiroVoice(r) ? ["Hiro's voice"] : []), ...r.used_by.map(ctrl.useLabel)].join(', ');
+    [...(isHiroVoice(r) ? ["Hiro's voice"] : []), ...r.used_by.map(ctrl.useLabel), ...ctrl.standsInFor(r.id)].join(', ');
   let confirmDelete = $state<string | null>(null);
   const deleting = new Action();
 
@@ -102,16 +102,16 @@
             </span>
             <span class="grid content-start gap-1">
               <span class="truncate font-sans text-sm">{r.model.split(':')[1]}</span>
-              <span class="truncate text-xs text-muted-foreground">Google</span>
+              <span class="truncate text-xs text-muted-foreground">{ctrl.providerName(r.provider)}</span>
             </span>
             <span class="grid content-start gap-1">
               <span class="flex items-center gap-2">
                 <span class="font-sans text-sm">{r.voice_label || r.voice}</span>
-                <span class="text-xs text-muted-foreground">{voiceKind(r)}</span>
+                {#if r.provider === 'google'}<span class="text-xs text-muted-foreground">{voiceKind(r)}</span>{/if}
               </span>
               {#if r.voice_ok === false}
-                <!-- As HomeHiro's list did: Google no longer has this designed voice (they expire after a year). -->
-                <span class="flex items-center gap-1 text-xs text-destructive"><TriangleAlert size={12} /> Gemini no longer has this voice</span>
+                <!-- As HomeHiro's list did: its provider no longer has this voice (Google's designed ones expire after a year). -->
+                <span class="flex items-center gap-1 text-xs text-destructive"><TriangleAlert size={12} /> {ctrl.providerName(r.provider)} no longer has this voice</span>
               {:else if r.style}<span class="truncate text-xs text-muted-foreground" title={r.style}>{r.style}</span>{/if}
             </span>
             <span class="grid justify-items-end gap-1.5">

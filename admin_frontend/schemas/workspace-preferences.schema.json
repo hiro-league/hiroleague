@@ -2397,10 +2397,22 @@
           "type": "string"
         },
         "prompt": {
-          "default": "{style}\n\n# Feeling\n{feeling}\n\n# Action\n{action}",
+          "default": "",
           "maxLength": 4000,
           "title": "Prompt",
           "type": "string"
+        },
+        "fallback": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback"
         },
         "max_cost_day": {
           "default": 1.0,
@@ -2417,6 +2429,7 @@
         "voice_label",
         "style",
         "prompt",
+        "fallback",
         "max_cost_day"
       ],
       "title": "VoiceProfile",

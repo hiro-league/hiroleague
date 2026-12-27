@@ -41,7 +41,7 @@ from pydantic import ValidationError
 from ..domain.character import default_character_own_profiles
 from ..domain.credential_store import CredentialStore
 from ..domain.discovered_models import (
-    DISCOVERABLE_LOCAL_PROVIDERS,
+    LOCAL_SERVERS,
     LocalServerError,
     list_discovered_models,
     local_server_url,
@@ -506,12 +506,12 @@ class LocalServerCheckTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "local_server_check"
     description = (
-        "Check a local model server (lm_studio or ollama): up or down, its models (which are loaded, which "
+        "Check a local model server (lm_studio, ollama or audio_cpp): up or down, its models (which are loaded, which "
         "the core loaded), its settings; the model list is kept so AI profiles can point at them. Optionally "
         "save its address first. Offline is a normal result."
     )
     params = {
-        "provider_id": ToolParam(str, "lm_studio or ollama"),
+        "provider_id": ToolParam(str, "lm_studio, ollama or audio_cpp"),
         "base_url": ToolParam(str, "Save this address first (e.g. http://192.168.1.90:1234)", required=False),
         "fresh": ToolParam(
             bool, "Ask the server now (default); false takes its answer of the last moments", required=False
@@ -585,7 +585,7 @@ class LocalServerSetTool(Tool):
         "the core loaded is unloaded, the context and batch it loads them with (LM Studio)"
     )
     params = {
-        "provider_id": ToolParam(str, "lm_studio or ollama"),
+        "provider_id": ToolParam(str, "lm_studio, ollama or audio_cpp"),
         "base_url": ToolParam(str, "Its address (one per kind)", required=False),
         "unload_idle_min": ToolParam(int, "Unload a model the core loaded after this many idle minutes", required=False),
         "context": ToolParam(int, "Context length the core loads models with (a profile's num_ctx wins)", required=False),
@@ -624,8 +624,8 @@ class LocalServerSetTool(Tool):
 
 def _local_kind(provider_id: str) -> str:
     pid = (provider_id or "").strip()
-    if pid not in DISCOVERABLE_LOCAL_PROVIDERS:
-        raise ValueError(f"provider_id must be one of {', '.join(DISCOVERABLE_LOCAL_PROVIDERS)}")
+    if pid not in LOCAL_SERVERS:
+        raise ValueError(f"provider_id must be one of {', '.join(LOCAL_SERVERS)}")
     return pid
 
 

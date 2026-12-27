@@ -669,17 +669,9 @@ class ModelCatalog:
         generated_audio_seconds: float = 0.0,
         output_audio_tokens: int = 0,
     ) -> CostEstimate:
-        """Estimate Gemini speech cost from its text and audio tokens (Gemini is the one voice provider; the
-        character and seconds counts are still taken, as the ledger's rows carry them)."""
+        """What a clip cost: a model priced by the letter by its letters, any other by its text and audio tokens (the
+        seconds are still taken, as the ledger's rows carry them)."""
         normalized_provider = _normalize_tts_provider_id(provider_id)
-        if normalized_provider != "google":  # Gemini is the one voice provider
-            return CostEstimate(
-                currency="USD",
-                estimated_total=0.0,
-                pricing_available=False,
-                reason="unsupported_tts_provider",
-            )
-
         canonical_model_id = _canonical_model_id(normalized_provider, model_id)
         spec = self.get_model(canonical_model_id)
         if spec is None:
@@ -704,6 +696,10 @@ class ModelCatalog:
                 pricing_available=False,
                 reason="pricing_missing",
             )
+
+        if pricing.per_character is not None:
+            total = max(0, int(input_characters)) * pricing.per_character
+            return CostEstimate(currency="USD", estimated_total=total, pricing_available=True)
 
         text_tokens = max(0, int(input_text_tokens))
         audio_tokens = max(0, int(output_audio_tokens))

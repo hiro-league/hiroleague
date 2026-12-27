@@ -119,6 +119,17 @@ providers:
       chat: lm_studio:local-model
     metadata_updated_at: "2026-11-08"
 
+  # A server that speaks, on a PC in the home (services/voice/audio_cpp_speech.py). A voice is a clip the core keeps.
+  - id: audio_cpp
+    display_name: audio.cpp (local)
+    hosting: local
+    credential_env_keys: []
+    default_base_url: http://localhost:8080
+    docs_url: https://github.com/0xShug0/audio.cpp
+    recommended_models:
+      tts: audio_cpp:voxcpm2
+    metadata_updated_at: "2026-12-27"
+
   # Plan tools (Phase 7a Part B): command-line AI tools signed in with the owner's own plan. One
   # question per run, no function tools (tool_calling: false), so only AI profiles offer them; their
   # models are read from the tool itself (services/plans/models.py). Signed in on the AI tabs.
@@ -235,6 +246,24 @@ providers:
         details_url: https://developers.cloudflare.com/workers-ai/platform/pricing/
     metadata_updated_at: "2026-12-16"
     notes: REST endpoint embeds the account id — both token and account id are required.
+
+  # Speech only. The voices are the account's own, read with its key (services/voice/elevenlabs_speech.py).
+  - id: elevenlabs
+    display_name: ElevenLabs
+    hosting: cloud
+    credential_env_keys: [ELEVENLABS_API_KEY]
+    docs_url: https://elevenlabs.io/docs
+    recommended_models:
+      tts: elevenlabs:eleven_v4_turbo
+    free_offers:
+      - label: Free monthly
+        summary: 10,000 credits a month on the free plan (v4 Turbo uses half a credit a letter)
+        updated_at: "2026-12-27"
+        details: |
+          The free plan gives 10,000 credits a month, for non-commercial use: one a letter on v4, half of one on
+          v4 Turbo. It can speak the voices made in the account and ElevenLabs' own, not its library's.
+        details_url: https://elevenlabs.io/pricing
+    metadata_updated_at: "2026-12-27"
 
   # Decision models from many makers through one key (openrouter.ai/docs/guides/features/decisions).
   - id: openrouter
@@ -594,6 +623,47 @@ models:
       estimated_usd_per_1k_chars_speech: 0.011
       pricing_updated_at: "2026-11-06"
       pricing_source: https://aistudio.google.com/docs/pricing
+
+  # ElevenLabs v4: paid by the letter, tags included, and counted at the list price on every plan. It gives the time of
+  # each letter, so the subtitles follow the words.
+  - id: elevenlabs:eleven_v4_turbo
+    provider_id: elevenlabs
+    display_name: ElevenLabs v4 Turbo
+    model_kind: tts
+    modalities: [text, audio_out]
+    features: []
+    notes: Half v4's price, and about twice as fast.
+    pricing:
+      per_character: 0.00004
+      estimated_usd_per_1k_chars_speech: 0.04
+      pricing_updated_at: "2026-12-27"
+      pricing_source: https://elevenlabs.io/pricing/api
+
+  - id: elevenlabs:eleven_v4
+    provider_id: elevenlabs
+    display_name: ElevenLabs v4
+    model_kind: tts
+    modalities: [text, audio_out]
+    features: []
+    pricing:
+      per_character: 0.00008
+      estimated_usd_per_1k_chars_speech: 0.08
+      pricing_updated_at: "2026-12-27"
+      pricing_source: https://elevenlabs.io/pricing/api
+
+  # The name the model has in audio.cpp's own settings ("id" in its server.json) must be voxcpm2.
+  - id: audio_cpp:voxcpm2
+    provider_id: audio_cpp
+    display_name: VoxCPM2
+    model_kind: tts
+    modalities: [text, audio_out]
+    features: []
+    tags: [open_weights]
+    notes: Copies a saved clip. The 4.4 GB file sounds best and needs about 5.3 GB of graphics memory.
+    pricing:
+      per_character: 0
+      pricing_updated_at: "2026-12-27"
+      pricing_source: https://github.com/OpenBMB/VoxCPM
 
   # --- Anthropic Claude (platform.claude.com/docs/en/about-claude/models/overview; 5.6 rows checked 2026-12-24, the others 2026-11-06) ---
   # Opus 5.5 and Sonnet 5.5 stay while AI profiles name them (a profile on a model with no row is refused); their rows

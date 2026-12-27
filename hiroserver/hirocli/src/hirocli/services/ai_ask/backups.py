@@ -248,7 +248,7 @@ def job_tries(workspace_path: Path, resolved: Any, use: str, *, prefs: Any, cred
     backups, nor has a workspace that isn't registered (no credentials to check them with). A backup whose model can't
     be built is left out with a warning."""
     from ...domain.credential_store import CredentialStore
-    from ...domain.preferences.models_ai import ai_fallback_chain
+    from ...domain.preferences.fallbacks import fallback_chain
     from ...domain.preferences.resolvers import model_kind, profile_model_available, resolved_from_profile
     from ...domain.workspace import workspace_id_for_path
     from .gate import chat_model_for
@@ -267,7 +267,7 @@ def job_tries(workspace_path: Path, resolved: Any, use: str, *, prefs: Any, cred
         if wid is None:
             return tries
         credential_store = CredentialStore(workspace_path, wid)
-    for pid in ai_fallback_chain(profiles, resolved.profile_id)[1:]:
+    for pid in fallback_chain(profiles, resolved.profile_id)[1:]:
         profile = profiles[pid]
         if profile.is_plan or not profile_model_available(profile.model, credential_store):
             continue
@@ -283,10 +283,10 @@ def job_tries(workspace_path: Path, resolved: Any, use: str, *, prefs: Any, cred
 def chain_key(prefs: Any, resolved: Any) -> tuple[Any, ...]:
     """What a job's kept model was built from: ``resolved`` and every profile of its fallback chain, whole. A model
     kept between calls (the memory search's, the graph's, the pictures') is built again when it changes."""
-    from ...domain.preferences.models_ai import ai_fallback_chain
+    from ...domain.preferences.fallbacks import fallback_chain
 
     profiles = prefs.ai.profiles
-    chain = ai_fallback_chain(profiles, resolved.profile_id) if resolved.profile_id in profiles else []
+    chain = fallback_chain(profiles, resolved.profile_id) if resolved.profile_id in profiles else []
     return (resolved, tuple((pid, profiles[pid].model_dump_json()) for pid in chain))
 
 

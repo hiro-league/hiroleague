@@ -20,7 +20,7 @@ from typing import Any
 from hiro_commons.log import Logger
 
 from ...domain.events import DomainEvent, DomainEventType, get_domain_event_bus
-from ...domain.preferences import JOB_PRESETS, ai_fallback_chain
+from ...domain.preferences import JOB_PRESETS, fallback_chain
 from ...domain.preferences.jobs import job_profile_ref
 from ..ai_usage.store import UsageCall
 from .usage import meter_for, why_limited
@@ -99,7 +99,7 @@ def _goes_on_with(workspace_path: Path, prefs: Any, profile_id: str) -> str:
         return ""
     store = CredentialStore(workspace_path, workspace_id)
     for_hiro = profile_id in {job_profile_ref(prefs, job) for job in JOB_PRESETS}
-    for pid in ai_fallback_chain(prefs.ai.profiles, profile_id)[1:]:
+    for pid in fallback_chain(prefs.ai.profiles, profile_id)[1:]:
         profile = prefs.ai.profiles[pid]
         # A plan tool is no chat model: Hiro's jobs pass over it, an app's ask doesn't
         if (for_hiro if profile.is_plan else not profile_model_available(profile.model, store)):

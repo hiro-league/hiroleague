@@ -33,7 +33,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ...domain.preferences import AI_MAX_FALLBACKS, AiProfile
+from ...domain.preferences import MAX_FALLBACKS, AiProfile
 from ...domain.preferences.defaults import DAILY_LIMIT_DEFAULT
 from ...domain.preferences.models_ai import AI_PROFILE_ID, check_ai_model_id
 
@@ -197,12 +197,12 @@ def _model_id(p: dict[str, Any], server_kind: dict[str, str], notes: list[str]) 
 
 
 def _cut_chains(plan: ImportPlan) -> None:
-    """No loops and at most AI_MAX_FALLBACKS fallbacks after a profile: cut where a chain breaks that."""
+    """No loops and at most MAX_FALLBACKS fallbacks after a profile: cut where a chain breaks that."""
     for pid in list(plan.profiles):
         seen = [pid]
         current = pid
         while (nxt := plan.profiles[current].get("fallback")) is not None:
-            if nxt in seen or len(seen) > AI_MAX_FALLBACKS:
+            if nxt in seen or len(seen) > MAX_FALLBACKS:
                 plan.profiles[current]["fallback"] = None
                 plan.notes.append(f"{plan.profiles[current]['label']}: fallback dropped (a loop or a chain too long)")
                 break

@@ -1,11 +1,10 @@
 """Voice profiles and the uses that point at them (``prefs.voice``, Phase 7b).
 
-A voice profile is a named way to speak: a Gemini speech model from the catalog (``google:…-tts``),
-a voice (Gemini's studio voices, its voice library, or our own designed voices ``voice_…``), a
-speaking style in plain words, and the prompt the style, the reply's feeling and its action go in
-(``services/voice/style.py``). Gemini is the one voice provider: OpenAI's speech models retire on
-January 6, 2027 (a profile on one is moved to Gemini by ``convert_v6``). It is the speech counterpart
-of an AI profile (``models_ai.py``).
+A voice profile is a named way to speak: a speech model from the catalog (``google:…-tts``, ``elevenlabs:eleven_v4``),
+one of its provider's voices, a speaking style in plain words, the prompt the style, the reply's feeling and its action
+go in (``services/voice/style.py``), and the profile that speaks when this one can't (``fallback``). The providers are
+those with a prompt here (``VOICE_PROMPTS``); OpenAI's speech models retire on January 6, 2027 (a profile on one is
+moved to Gemini by ``convert_v6``). It is the speech counterpart of an AI profile (``models_ai.py``).
 
 - ``profiles`` and ``uses`` are edited by the Catalog's Profiles tab (``save_skip``: the Preferences
   page never sends them), like ``ai.profiles`` / ``ai.uses``.
@@ -26,20 +25,26 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
 from ..reply_ways import SAME, ReplyWay
 from .defaults import daily_limit_field, pref_field
+from .fallbacks import check_fallbacks
 
 VOICE_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # No dots: a use key is one segment of a preferences PATCH path ("voice.uses.home:speak").
 # "<extension key>:<use id>"; a publisher's key has one dot (acme.weather:summary), domain/extension_keys.py
 _USE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-# The providers whose speech the core speaks (catalog provider ids).
-VOICE_PROVIDERS: tuple[str, ...] = ("google",)
-
-# The prompt of a profile that has none of its own: with no feeling and no action, the voice is told the style alone
-VOICE_PROMPT = "{style}\n\n# Feeling\n{feeling}\n\n# Action\n{action}"
+# The prompt of a profile that has none of its own, by the provider that speaks it (catalog provider ids). With no
+# feeling and no action, the voice is told the style alone.
+VOICE_PROMPTS: dict[str, str] = {
+    "google": "{style}\n\n# Feeling\n{feeling}\n\n# Action\n{action}",
+    # Tags, spoken by no voice; a tag with nothing in it is left out. One the owner adds with words of its own
+    # ("[slow, relaxed pace]") is always there.
+    "elevenlabs": "[{style}]\n[{feeling}, {action}]",
+    "audio_cpp": "({style})",
+}
+VOICE_PROVIDERS: tuple[str, ...] = tuple(VOICE_PROMPTS)
 
 
 class VoiceProfile(BaseModel):
@@ -48,15 +53,17 @@ class VoiceProfile(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     # A catalog speech model, "provider:model" (e.g. google:gemini-3.8-flash-tts).
     model: str
-    # A Gemini voice id ("kore", "ar-eg-advisor-11", "voice_…").
+    # The provider's id for the voice ("kore", "ar-eg-advisor-11", "4LXLPtN8h7vwuOYF8BI7").
     voice: str = Field(min_length=1, max_length=128)
-    # What the voice is called on the page; kept so a designed voice Google dropped still reads by name.
+    # What the voice is called on the page; kept so a voice its provider dropped still reads by name.
     voice_label: str = Field(default="", max_length=128)
-    # Tone, pace, accent, emotion in plain words; never read aloud (Gemini's style).
+    # Tone, pace, accent, emotion in plain words; never read aloud.
     style: str = Field(default="", max_length=2000)
     # All the voice is told before the words, with places for {style}, {feeling} and {action}. A feeling takes the
-    # style's place; what is empty is left out with its heading.
-    prompt: str = Field(default=VOICE_PROMPT, max_length=4000)
+    # style's place; what is empty is left out with its heading or its brackets. Blank = the provider's own.
+    prompt: str = Field(default="", max_length=4000, validate_default=True)
+    # The profile that speaks when this one can't (no letters left, its limit reached, its server off).
+    fallback: str | None = None
     max_cost_day: float = daily_limit_field()
 
     @field_validator("label")
@@ -84,8 +91,14 @@ class VoiceProfile(BaseModel):
 
     @field_validator("prompt")
     @classmethod
-    def _prompt_or_default(cls, value: str) -> str:
-        return value if value.strip() else VOICE_PROMPT
+    def _prompt_or_default(cls, value: str, info: ValidationInfo) -> str:
+        # No model here when it was refused: its own error is the one to show
+        return value if value.strip() else VOICE_PROMPTS.get(str(info.data.get("model", "")).partition(":")[0], "")
+
+    @field_validator("fallback")
+    @classmethod
+    def _blank_fallback_is_none(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
     @property
     def provider(self) -> str:
@@ -156,6 +169,7 @@ class VoicePreferences(BaseModel):
                 raise ValueError(
                     f"voice profile id {pid!r} must be lowercase letters, digits, '-' or '_' (1–64 characters)"
                 )
+        check_fallbacks(self.profiles, "voice profile")
         for key, pid in self.uses.items():
             if not _USE_KEY.match(key):
                 raise ValueError(f"voice use {key!r} must be '<extension>:<use id>'")

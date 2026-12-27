@@ -4,7 +4,7 @@
 // after "m", "b" or "p" starts from closed lips. The syllables are spread over the subtitle's time, with short pauses
 // between words and longer ones at commas and full stops. With a voice, the voice's loudness sets how far the mouth
 // opens, and this track gives only its shape. The same timing says when each word is said, so the subtitle can light
-// the word being spoken: an estimate, as no voice we use gives its words' times.
+// the word being spoken: an estimate, for a voice that doesn't tell its words' times (speech-timeline.ts uses them).
 
 /** One opening of the mouth: when (seconds from the subtitle's start), how long, how far, and its shape (-1 wide, 1
  *  round); `shut` starts it from closed lips. */

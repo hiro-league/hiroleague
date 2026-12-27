@@ -20,7 +20,9 @@ import type {
 export const PLAN_HOSTING = 'plan';
 
 /** The local server kinds (catalog providers hosted `local` the core loads models on). */
-export const LOCAL_SERVER_IDS = ['lm_studio', 'ollama'] as const;
+export const LOCAL_SERVER_IDS = ['lm_studio', 'ollama', 'audio_cpp'] as const;
+/** The ones that speak: their models are voices', never an AI profile's. */
+export const SPEECH_SERVER_IDS: ReadonlySet<string> = new Set(['audio_cpp']);
 
 /** Longest fallback chain: a profile may hand off to at most this many others in a row. */
 export const MAX_FALLBACKS = 3;
@@ -53,7 +55,8 @@ export const PROVIDER_KIND_LABELS: Record<AiProviderKind, string> = {
 
 export const LOCAL_SERVER_KIND_LABELS: Record<string, string> = {
   lm_studio: 'LM Studio',
-  ollama: 'Ollama'
+  ollama: 'Ollama',
+  audio_cpp: 'audio.cpp'
 };
 
 /** `provider:model` → its parts (split at the FIRST colon; model ids may hold more colons). */
@@ -276,6 +279,10 @@ export function aiProvidersFromCatalog(args: {
 }
 
 // ── local-server / plan-tool rows of the Providers list: status word + tooltip facts ───
+
+/** The chat models of the local servers: what an AI profile can point at. */
+export const chatModelsOf = (servers: readonly LocalServerStatus[]) =>
+  servers.filter((s) => !SPEECH_SERVER_IDS.has(s.provider_id)).flatMap((s) => s.models);
 
 export function serverStatus(server: LocalServerStatus): ProviderRowStatus {
   const name = LOCAL_SERVER_KIND_LABELS[server.provider_id] ?? server.provider_id;

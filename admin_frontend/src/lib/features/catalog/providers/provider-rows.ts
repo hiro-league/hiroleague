@@ -4,7 +4,7 @@ import type { LocalServerStatus, PlanToolStatus, PlanUpdates } from '$lib/api/ai
 import type { ActiveProviderRow, CatalogProviderFreeOffer, CatalogProviderRow } from '$lib/api/catalog';
 import { dateTime, dayOf, shortDate } from '$kit/format/time';
 import type { DotTone } from '$kit/ui/status-dot.svelte';
-import { LOCAL_SERVER_IDS, LOCAL_SERVER_KIND_LABELS, planToolStatus, serverStatus } from '../ai/ai-profile-rules';
+import { LOCAL_SERVER_IDS, LOCAL_SERVER_KIND_LABELS, planToolStatus, serverStatus, SPEECH_SERVER_IDS } from '../ai/ai-profile-rules';
 import type { CatalogProviderModelStats } from '../state/catalog-controller.svelte';
 
 export type ProviderTab = 'cloud' | 'local' | 'plan';
@@ -90,7 +90,7 @@ function cloudRow(p: CatalogProviderRow, s: ProviderSources): ProviderRow {
   };
 }
 
-/** LM Studio and Ollama, as they answered the last check. Never set up and not running is no problem; one Hiro was set
+/** The servers in the home (LM Studio, Ollama, audio.cpp), as they answered the last check. Never set up and not running is no problem; one Hiro was set
  * up to use is. */
 function serverRow(id: string, s: ProviderSources): ProviderRow {
   const server = s.servers.find((x) => x.provider_id === id);
@@ -106,7 +106,7 @@ function serverRow(id: string, s: ProviderSources): ProviderRow {
     connected: up || !!server?.configured,
     failing,
     models: server ? server.models.length : null,
-    kinds: ['chat'],
+    kinds: [SPEECH_SERVER_IDS.has(id) ? 'tts' : 'chat'],
     recommended: loaded ? [{ kind: 'loaded', name: loaded.display_name || loaded.name, id: loaded.id }] : [],
     updatedAt: server?.checked_at ?? null,
     offers: [],

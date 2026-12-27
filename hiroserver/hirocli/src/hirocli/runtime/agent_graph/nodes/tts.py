@@ -6,8 +6,8 @@ Split out of the old monolithic ``ConversationNodes`` (review §1.5).
 - ``tts`` — synthesize and emit ``tts.completed``
 
 Phase 7b step 5: the voice is a voice profile (``prefs.voice``): the character's voice profiles in
-order (the first whose provider has a key), else ``voice.hiro_profile``; none → no voice reply. It is
-spoken by ``services/voice`` (PCM), in pieces made at the same time, and encoded MP3 for the app (iPhones can't play
+order (the first whose provider is set up), else ``voice.hiro_profile``; none → no voice reply. When it can't speak,
+its fallbacks do, in turn. It is spoken by ``services/voice`` (PCM), in pieces made at the same time, and encoded MP3 for the app (iPhones can't play
 OGG/Opus). The reply's own feeling goes with the profile's speaking style.
 - ``finalize`` — emit the terminal ``graph.run.completed`` / ``graph.run.failed`` event
 
@@ -94,20 +94,19 @@ class TTSNodes(NodeGroup):
         """The reply as it is said aloud, its emoji by the owner's choice."""
         return spoken(state.get("reply_text") or "", self.prefs.current.voice.emoji)
 
-    async def _as_felt(self, profile: VoiceProfile, state: GraphState) -> VoiceProfile:
-        """The voice profile with its prompt filled in for this reply: its feeling and its action. The reply's
-        feeling is read as it was kept with the reply; one a decision model picks once the words have gone is waited
-        for, up to its time limit."""
+    async def _felt(self, state: GraphState) -> dict[str, Any] | None:
+        """The reply's feeling and its action, for its voice; None when the voice goes without. It is read as it was
+        kept with the reply; one a decision model picks once the words have gone is waited for, up to its time
+        limit."""
         if not state.get("voice_feels"):
-            return profile
+            return None
         inbound_id, limit_s = state.get("inbound_id", ""), self.prefs.current.feelings.time_limit_s
-        expression = None
         try:
-            expression = await self.services.felt.wait(state.get("reply_id") or "", limit_s)
+            return await self.services.felt.wait(state.get("reply_id") or "", limit_s)
         except TimeoutError:
             log.info("tts — the reply's feeling isn't there yet: its voice goes without", msg_id=inbound_id,
                      limit_s=limit_s)
-        return profile.model_copy(update={"prompt": told(profile, expression)})
+        return None
 
     def _voice_for(self, character_id: str):
         """The voice profile the character speaks with now, or None (no voice reply)."""
@@ -168,22 +167,29 @@ class TTSNodes(NodeGroup):
             )
             return {}
 
-        from ....services.voice import audio, in_pieces
+        from ....services.ai_ask.gate import Payer
+        from ....services.voice import audio, first_to_speak, in_pieces
 
         # A tone when voices are a stand-in here, whatever voice the character has
         fake = switchboard.mode("voices") == switchboard.FAKE
         resolved = _stand_in() if fake else self._resolve_voice(state, writer)
         if resolved is None:
             return {}
-        profile = resolved.profile if fake else await self._as_felt(resolved.profile, state)
+        profile, profile_id = resolved.profile, resolved.profile_id
         t0 = time.perf_counter()
         try:
-            from ....services.ai_ask.gate import Payer
-
-            # Through the AI gate: counted as the turn's voice reply under its voice profile.
-            payer = Payer("voice_replies", "voice", resolved.profile_id, profile.label)
-            said = (await asyncio.to_thread(_tone, text) if fake else
-                    await in_pieces.say(self.services.workspace_path, profile, text, payer))
+            if fake:
+                said = await asyncio.to_thread(_tone, text)
+            else:
+                expression = await self._felt(state)
+                profile_id, profile, said = await first_to_speak(
+                    {**self.prefs.current.voice.profiles, profile_id: profile}, profile_id,
+                    lambda pid, voice: in_pieces.say(
+                        self.services.workspace_path,
+                        # Each voice is told the reply's feeling in its own prompt
+                        voice.model_copy(update={"prompt": told(voice, expression)}), text,
+                        # Through the AI gate: counted as the turn's voice reply under its voice profile.
+                        Payer("voice_replies", "voice", pid, voice.label)))
             speech = said.speech
             mp3 = await asyncio.to_thread(audio.to_mp3, speech.pcm, speech.rate)
         except Exception as exc:
@@ -207,7 +213,7 @@ class TTSNodes(NodeGroup):
             len(mp3),
             profile.model,
             elapsed_ms=elapsed_ms,
-            voice_profile=resolved.profile_id,
+            voice_profile=profile_id,
         )
 
         built = build_tts_attachment_and_payload(
@@ -228,7 +234,7 @@ class TTSNodes(NodeGroup):
                     "provider": provider,
                     "model": profile.model_name,
                     "input_tokens": usage_counts["input_tokens"],
-                    "tts_chars": len(text),
+                    "tts_chars": usage_counts["tts_chars"],
                     "tts_text_tokens": usage_counts["tts_text_tokens"],
                     "tts_audio_tokens": usage_counts["tts_audio_tokens"],
                     "tts_audio_seconds": usage_counts["tts_audio_seconds"],
@@ -236,7 +242,7 @@ class TTSNodes(NodeGroup):
                 decision=("voiced", provider),
                 output=(
                     f"audio: {len(mp3)} bytes · duration: {built.payload['duration_ms']}ms"
-                    f" · voice: {profile.voice} ({resolved.profile_id})"
+                    f" · voice: {profile.voice} ({profile_id})"
                 ),
                 event=(GRAPH_TTS_COMPLETED, built.payload),
                 event_identity_keys=IDENTITY_PEER_KEYS,

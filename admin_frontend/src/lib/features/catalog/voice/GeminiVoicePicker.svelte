@@ -12,9 +12,7 @@
    *    AI Studio, Reload.
    * Each row: name and detail, a sample to hear (one plays at a time; the core makes and keeps it), Use / Used.
    */
-  import { onDestroy } from 'svelte';
-  import { Check, Loader, Play, Plus, RefreshCw, Square, Trash2, Wand, X } from '@lucide/svelte';
-  import { Badge } from '$kit/components/ui/badge/index.js';
+  import { Loader, Play, Plus, RefreshCw, Square, Wand, X } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import Notice from '$kit/ui/notice.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
@@ -26,12 +24,13 @@
     listVoices,
     voiceClipUrl,
     voiceSampleUrl,
-    type GeminiVoice,
+    type ProviderVoice,
     type VoiceSource
   } from '$lib/api/voice';
   import { Input } from '$kit/components/ui/input/index.js';
-  import { cn } from '$lib/utils';
+  import { SamplePlayer } from './sample-player.svelte';
   import { keptUntil, langName, sourceOf } from './voice-format';
+  import VoiceRow from './VoiceRow.svelte';
 
   let {
     value,
@@ -49,9 +48,9 @@
   let error = $state<string | null>(null);
 
   // ── Lists ──
-  let studio = $state<GeminiVoice[]>([]);
-  let mine = $state<GeminiVoice[]>([]);
-  let library = $state<GeminiVoice[]>([]);
+  let studio = $state<ProviderVoice[]>([]);
+  let mine = $state<ProviderVoice[]>([]);
+  let library = $state<ProviderVoice[]>([]);
   let libraryTotal = $state(0);
   let languages = $state<{ code: string; count: number }[]>([]);
   let loading = $state(false);
@@ -99,31 +98,9 @@
     searchTimer = setTimeout(() => void load('library'), 250);
   });
 
-  // ── Samples: one plays at a time ──
-  let playing = $state<string | null>(null);
-  let fetching = $state<string | null>(null);
-  let player: HTMLAudioElement | null = null;
-  function play(id: string, src: string) {
-    player?.pause();
-    if (playing === id) {
-      playing = null;
-      return;
-    }
-    player = new Audio(src);
-    playing = fetching = id;
-    player.oncanplay = () => (fetching = null);
-    player.onended = () => (playing = null);
-    player.onerror = () => {
-      error = "That sample couldn't be played.";
-      playing = fetching = null;
-    };
-    void player.play().catch(() => (playing = fetching = null));
-  }
-  onDestroy(() => player?.pause());
+  const player = new SamplePlayer();
 
   // ── My voices: design, delete (asked on the row), add from AI Studio ──
-  let confirmDelete = $state<string | null>(null);
-  let deleting = $state(false);
   let designOpen = $state(false);
   let form = $state({ who: '', name: '', language: '', gender: '' });
   let designing = $state(false);
@@ -154,16 +131,12 @@
     form.who = form.name = '';
     await load('mine');
   }
-  async function remove(v: GeminiVoice) {
-    deleting = true;
+  async function remove(v: ProviderVoice) {
     try {
       await deleteVoice(v.id);
     } catch (err) {
       error = errorMessage(err);
       return;
-    } finally {
-      deleting = false;
-      confirmDelete = null;
     }
     error = null;
     await load('mine');
@@ -183,10 +156,10 @@
     await load('mine', true);
   }
 
-  const chosen = (v: GeminiVoice) => same(value, v.id);
-  const pick = (v: GeminiVoice) => onpick({ id: v.id, label: v.source === 'library' ? v.id : v.name, source: v.source });
+  const chosen = (v: ProviderVoice) => same(value, v.id);
+  const pick = (v: ProviderVoice) => onpick({ id: v.id, label: v.source === 'library' ? v.id : v.name, source: v.source });
   const selectedStudio = $derived(studio.find(chosen));
-  const hint = (v: GeminiVoice) => (v.description ?? '').split(',')[0];
+  const hint = (v: ProviderVoice) => (v.description ?? '').split(',')[0];
 
   const TABS: { value: VoiceSource; label: string }[] = [
     { value: 'studio', label: 'Studio' },
@@ -200,44 +173,23 @@
   ];
 </script>
 
-{#snippet sample(id: string)}
-  <Button size="sm" variant="ghost" title={playing === id ? 'Stop' : 'Hear a sample'} onclick={() => play(id, voiceSampleUrl(id))}>
-    {#if fetching === id}<Loader size={13} class="animate-spin" />{:else if playing === id}<Square size={13} />{:else}<Play size={13} />{/if}
-  </Button>
-{/snippet}
-
-{#snippet row(v: GeminiVoice, detail: string)}
-  <div class={cn('flex items-center gap-2 rounded-md px-2 py-1.5', chosen(v) && 'bg-muted')} title={v.description ?? ''}>
-    <span class="grid min-w-0 flex-1">
-      <span class="truncate font-sans text-sm font-medium">
-        {v.name}{#if v.source === 'library'}<span class="ml-1.5 font-mono text-xs font-normal text-muted-foreground">{v.id}</span>{/if}
-      </span>
-      <span class="truncate text-xs text-muted-foreground">{detail}</span>
-    </span>
-    {@render sample(v.id)}
-    {#if chosen(v)}
-      <Badge variant="outline"><Check size={12} /> Used</Badge>
-    {:else}
-      <Button size="sm" variant="outline" onclick={() => pick(v)}>Use</Button>
-    {/if}
-    {#if v.source === 'mine'}
-      <Button size="sm" variant="ghost" class="text-destructive" title="Delete this voice at Google" onclick={() => (confirmDelete = v.id)}><Trash2 size={13} /></Button>
-    {/if}
-  </div>
-  {#if confirmDelete === v.id}
-    <!-- Asked here, on the row: no second dialog over the editor. -->
-    <div class="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 px-2 py-1.5 text-xs">
-      <span class="flex-1">Delete "{v.name}" at Google? This cannot be undone. A voice profile still using it is refused.</span>
-      <Button size="sm" variant="destructive" disabled={deleting} onclick={() => remove(v)}>Delete</Button>
-      <Button size="sm" variant="ghost" onclick={() => (confirmDelete = null)}>Cancel</Button>
-    </div>
-  {/if}
+{#snippet row(v: ProviderVoice, detail: string)}
+  <VoiceRow
+    voice={v}
+    provider="google"
+    {detail}
+    used={chosen(v)}
+    {player}
+    onuse={pick}
+    ondelete={v.source === 'mine' ? remove : undefined}
+    deleteAsk={`Delete "${v.name}" at Google? This cannot be undone. A voice profile still using it is refused.`}
+  />
 {/snippet}
 
 <div class="grid gap-3 rounded-md border bg-background p-3">
   <Segmented options={TABS} value={tab} onchange={(v) => (tab = v)} label="Where the voice is from" />
 
-  {#if error}<Notice message={error} />{/if}
+  {#if error || player.error}<Notice message={error || player.error} />{/if}
 
   {#if tab === 'studio'}
     <PickSelect
@@ -254,7 +206,14 @@
     {#if selectedStudio}
       <div class="flex items-center gap-2">
         <p class="flex-1 text-xs text-muted-foreground">{selectedStudio.description}</p>
-        {@render sample(selectedStudio.id)}
+        <Button
+          size="sm"
+          variant="ghost"
+          title={player.playing === selectedStudio.id ? 'Stop' : 'Hear a sample'}
+          onclick={() => player.toggle(selectedStudio.id, voiceSampleUrl(selectedStudio.id))}
+        >
+          {#if player.fetching === selectedStudio.id}<Loader size={13} class="animate-spin" />{:else if player.playing === selectedStudio.id}<Square size={13} />{:else}<Play size={13} />{/if}
+        </Button>
       </div>
     {/if}
   {:else if tab === 'library'}

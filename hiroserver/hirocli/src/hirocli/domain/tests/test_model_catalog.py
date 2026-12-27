@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hirocli.domain.preferences import VOICE_PROVIDERS
 from hirocli.domain.model_catalog import (
     ModelCatalog,
     clear_model_catalog_cache,
@@ -37,7 +38,7 @@ def test_bundled_catalog_loads() -> None:
     # OpenAI's speech models retire on January 6, 2027: Gemini is the one voice provider.
     openai = cat.get_provider("openai")
     assert openai is not None and openai.tts_voices == [] and "tts" not in cat.suggested_defaults("openai")
-    assert not [m.id for m in cat.list_models(model_kind="tts") if not m.id.startswith("google:")]
+    assert {m.provider_id for m in cat.list_models(model_kind="tts")} == set(VOICE_PROVIDERS)
     google = cat.get_provider("google")
     assert google is not None and len(google.tts_voices) >= 25
     assert any(v.id == "Kore" for v in google.tts_voices)
@@ -439,14 +440,20 @@ def test_estimate_tts_usage_cost_gemini_uses_text_and_audio_tokens() -> None:
     assert estimate.estimated_total == pytest.approx(0.00185)
 
 
-def test_estimate_tts_usage_cost_unsupported_provider_is_unpriced() -> None:
+def test_estimate_tts_usage_cost_of_a_model_the_catalog_lacks_is_unpriced() -> None:
     cat = get_model_catalog()
 
     for provider, model in (("other", "voice"), ("openai", "tts-1")):
         estimate = cat.estimate_tts_usage_cost(provider_id=provider, model_id=model, input_characters=1_000)
         assert estimate.pricing_available is False
         assert estimate.estimated_total == 0
-        assert estimate.reason == "unsupported_tts_provider"
+        assert estimate.reason == "model_not_in_catalog"
+
+
+def test_a_model_priced_by_the_letter_is_counted_by_its_letters() -> None:
+    estimate = get_model_catalog().estimate_tts_usage_cost(
+        provider_id="elevenlabs", model_id="eleven_v4_turbo", input_characters=1_000, input_text_tokens=250)
+    assert estimate.pricing_available and estimate.estimated_total == pytest.approx(0.04)  # $40 a million letters
 
 
 def test_estimate_token_usage_cost_reports_missing_pricing(tmp_path: Path) -> None:

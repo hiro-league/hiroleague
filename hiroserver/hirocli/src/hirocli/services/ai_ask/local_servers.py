@@ -9,7 +9,8 @@ and one ask at a time per server (the runner's lock: they share the PC's GPU). B
 - **LM Studio**: the model is loaded with the server's settings (context, batch; ``ai.local_servers``) when
   it isn't loaded, or is loaded with less — a model loaded by hand with a small batch crashes on a picture.
   An LM Studio without its REST API (``/api/v1``) loads models by itself on the request (JIT): left alone;
-- **Ollama** loads the model with the request itself.
+- **Ollama** loads the model with the request itself, and so does **audio.cpp**, the server that speaks
+  (``services/voice/audio_cpp_speech.py``), which is asked by the voice service and only unloaded here (``loaded``).
 
 A model the core loaded (LM Studio) or asked (Ollama) is unloaded after the server's ``unload_idle_min``
 without an ask (``unload_idle``, run every minute by the AI background job). A model loaded by hand on LM
@@ -20,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -30,13 +32,20 @@ from hiro_commons.log import Logger
 from ...domain.credential_store import CredentialStore
 from ...domain.discovered_models import local_server_url
 from ...domain.preferences import LocalServerSettings
+from ...domain.preferences.models_ai import shipped_local_server
 from .errors import ProviderFailed
 
 log = Logger.get("AI.LOCAL")
 
 LIST_TIMEOUT = 5.0  # seconds: listing models
 LOAD_TIMEOUT = 180.0  # loading a big model from disk
-_LABELS = {"lm_studio": "LM Studio", "ollama": "Ollama"}
+_LABELS = {"lm_studio": "LM Studio", "ollama": "Ollama", "audio_cpp": "audio.cpp"}
+# How each server is told to unload a model: the path, and the body for the model
+_UNLOAD: dict[str, tuple[str, Callable[[str], dict[str, Any]]]] = {
+    "lm_studio": ("/api/v1/models/unload", lambda model: {"instance_id": model}),
+    "ollama": ("/api/generate", lambda model: {"model": model, "keep_alive": 0}),
+    "audio_cpp": ("/v1/tasks/unload_models", lambda model: {"model_ids": [model]}),
+}
 
 
 @dataclass(frozen=True)
@@ -172,11 +181,24 @@ async def _lm_studio_ensure(label: str, base: str, model: str, context: int, bat
 
 
 async def unload(provider_id: str, base: str, model: str) -> None:
-    label = _LABELS.get(provider_id, provider_id)
-    if provider_id == "ollama":
-        await _call(label, "POST", f"{base}/api/generate", LIST_TIMEOUT, {"model": model, "keep_alive": 0})
-    else:
-        await _call(label, "POST", f"{base}/api/v1/models/unload", LIST_TIMEOUT, {"instance_id": model})
+    path, body = _UNLOAD[provider_id]
+    await _call(_LABELS[provider_id], "POST", f"{base}{path}", LIST_TIMEOUT, body(model))
+
+
+def loaded(workspace_path: Path, provider_id: str, model: str) -> None:
+    """The core asks ``model`` now on a server that loads it by itself: it is the core's to unload."""
+    _loaded_by_core[_Loaded(str(workspace_path), provider_id, model)] = time.monotonic()
+
+
+async def unload_all(workspace_path: Path, provider_id: str, store: CredentialStore | None) -> None:
+    """Unload what the core loaded on this server now, however short its rest."""
+    for model in loaded_by_core(workspace_path, provider_id):
+        try:
+            await unload(provider_id, _base(workspace_path, provider_id, store), model)
+            log.info(f"⬆️ Local model unloaded, no longer used — {_LABELS[provider_id]} · {model}")
+        except ProviderFailed as exc:  # the PC is off or the program stopped: nothing left to unload
+            log.warning(f"⚠️ Couldn't unload a local model — {_LABELS[provider_id]} · {model}", error=str(exc))
+        _loaded_by_core.pop(_Loaded(str(workspace_path), provider_id, model), None)
 
 
 async def unload_idle(
@@ -191,7 +213,7 @@ async def unload_idle(
     for key, last in list(_loaded_by_core.items()):
         if key.workspace != str(workspace_path) or key.provider_id in busy:
             continue
-        minutes = (settings_for.get(key.provider_id) or LocalServerSettings()).unload_idle_min
+        minutes = (settings_for.get(key.provider_id) or shipped_local_server(key.provider_id)).unload_idle_min
         if now - last < minutes * 60:
             continue
         label = _LABELS.get(key.provider_id, key.provider_id)

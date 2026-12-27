@@ -58,6 +58,31 @@ describe('timelineOf', () => {
   });
 });
 
+describe("a voice that tells its words' times", () => {
+  const timed = (words: [string, number, number][]): SpokenPiece[] => [
+    { text: 'One — "two", three.', start_ms: 100, end_ms: 3000, words: words.map(([text, start_ms, end_ms]) => ({ text, start_ms, end_ms })) }
+  ];
+  const at = (pieces: SpokenPiece[], sounds: string[] = []) => timelineOf({ text: '', pieces }, 80, sounds, 3).lines[0];
+  const spread = at(timed([])).words.map((w) => w.at);
+
+  it('lights each word when it is said, its mouth inside it', () => {
+    const line = at(piecesOf({ pieces: timed([['One', 100, 400], ['two,', 1500, 1700], ['three.', 2000, 3000]]) })!, ['', '', 'tˈuː', 'θɹˈiːə.a']);
+    expect(line.words.map((w) => [w.text, w.at])).toEqual([['One', 0.1], ['—', 0.1], ['"two",', 1.5], ['three.', 2]]);
+    expect(line.beats.map((b) => [+b.at.toFixed(2), +b.dur.toFixed(2)])).toEqual([[0.1, 0.3], [1.5, 0.2], [2, 0.5], [2.5, 0.5]]);
+  });
+
+  it('spreads them when the words told are others, or fewer, or more', () => {
+    const one: [string, number, number] = ['One', 100, 400];
+    const two: [string, number, number] = ['two', 1500, 1700];
+    for (const words of [[one, two], [one, two, ['tree', 2000, 3000]], [one, two, ['three', 2000, 2500], ['four', 2500, 3000]]] as (typeof one)[][])
+      expect(at(timed(words)).words.map((w) => w.at)).toEqual(spread);
+  });
+
+  it("doesn't use times that go back", () => {
+    expect(piecesOf({ pieces: timed([['One', 400, 500], ['two', 100, 200]]) })![0].words).toBeUndefined();
+  });
+});
+
 describe('at a moment', () => {
   const t = timelineOf(said, 80, [], 5.2);
   it('shows the first subtitle from the start, and holds one through the pause after it', () => {
