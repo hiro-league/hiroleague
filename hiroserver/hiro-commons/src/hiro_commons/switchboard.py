@@ -50,6 +50,8 @@ SYSTEMS: dict[str, tuple[str, tuple[str, ...]]] = {
     "adguard": ("AdGuard", (REAL, READ, OFF)),
     "dhcp": ("DHCP", (REAL, OFF)),
     "tv": ("TVs", (REAL, READ, OFF)),  # the LAN's Chromecasts: read finds them; Cast and Stop are writes
+    "drive": ("Google Drive", (READ, OFF)),  # the folders people shared with an app; its pass there only reads
+    "rates": ("Exchange rates", (READ, OFF)),  # what a dollar is worth, from a public page
 }
 
 
