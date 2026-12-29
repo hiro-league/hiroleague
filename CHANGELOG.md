@@ -2,6 +2,22 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.61 · build 63 - Tue, Dec 29, 2026, 8:04 PM
+
+### Core
+
+#### Added
+
+- Remember facts about people, in the agent's settings, says whether Hiro keeps new facts about a person. It is on until you switch it off, also where long-term memory is off.
+
+#### Changed
+
+- The settings Enable agent memory and Remember new facts after each reply are called Enable long-term memory and Save memories after each reply, and govern long-term memory only.
+
+#### Fixed
+
+- Skills, and what Hiro knows about a person, work while long-term memory is switched off.
+
 ## Hiro League 0.3.60 · build 62 - Mon, Dec 28, 2026, 12:21 AM
 
 ### Core
