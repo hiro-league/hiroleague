@@ -40,18 +40,45 @@ class FakeSource {
 
 const hello = { type: 'hello', live: { connected: true, since: null, last_event: null, error: null } };
 
-// live.ts keeps its one stream in module state: every test starts from a fresh copy.
+// What the browser tells a page: another tab in front of it, or it in front again; left, and come back to with Back.
+let hidden = false;
+function setHidden(now: boolean) {
+	hidden = now;
+	document.dispatchEvent(new Event('visibilitychange'));
+}
+const leave = () => window.dispatchEvent(new Event('pagehide'));
+const comeBack = () => window.dispatchEvent(new Event('pageshow'));
+
+// live.ts keeps its one stream in module state: every test starts from a fresh copy. The copies before it still hear
+// the page, so a test's listeners stop with it: a copy nobody listens to opens nothing.
+let stops: (() => void)[] = [];
 async function freshLive() {
 	vi.resetModules();
-	return import('./live');
+	const live = await import('./live');
+	const listen: typeof live.listen = (onNotice) => {
+		const stop = live.listen(onNotice);
+		stops.push(stop);
+		return stop;
+	};
+	const onNotices: typeof live.onNotices = (...args) => {
+		const stop = live.onNotices(...args);
+		stops.push(stop);
+		return stop;
+	};
+	return { listen, onNotices };
 }
 
 beforeEach(() => {
 	FakeSource.all = [];
 	vi.stubGlobal('EventSource', FakeSource);
 	vi.useFakeTimers();
+	hidden = false;
+	vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
 });
 afterEach(() => {
+	for (const stop of stops) stop();
+	stops = [];
+	vi.restoreAllMocks();
 	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
@@ -184,6 +211,74 @@ describe('listen', () => {
 	});
 });
 
+describe('a hidden page', () => {
+	it('lets go of its stream, and opens a new one when it shows again', async () => {
+		const { listen } = await freshLive();
+		const heard = vi.fn();
+		listen(heard);
+		FakeSource.all[0].send(hello);
+		setHidden(true);
+		expect(FakeSource.all[0].closed).toBe(true);
+		vi.advanceTimersByTime(60_000); // no timer of the closed stream opens another meanwhile
+		expect(FakeSource.all).toHaveLength(1);
+		setHidden(false);
+		expect(FakeSource.all).toHaveLength(2);
+		FakeSource.all[1].send(hello); // notices may have been missed, so pages reload
+		expect(heard).toHaveBeenCalledTimes(1);
+		expect(heard).toHaveBeenCalledWith(hello);
+	});
+
+	it('lets go of its stream when it is left, and opens one new one when Back shows it', async () => {
+		const { listen } = await freshLive();
+		listen(() => {});
+		leave();
+		setHidden(true);
+		expect(FakeSource.all[0].closed).toBe(true);
+		setHidden(false);
+		comeBack();
+		expect(FakeSource.all).toHaveLength(2);
+		expect(FakeSource.all[1].closed).toBe(false);
+	});
+
+	it('does so too in a browser that only says it was left', async () => {
+		const { listen } = await freshLive();
+		listen(() => {});
+		leave();
+		expect(FakeSource.all[0].closed).toBe(true);
+		comeBack();
+		expect(FakeSource.all).toHaveLength(2);
+	});
+
+	it('opens no stream until it shows (a link opened in a new tab behind)', async () => {
+		const { listen } = await freshLive();
+		const heard = vi.fn();
+		setHidden(true);
+		listen(heard);
+		expect(FakeSource.all).toHaveLength(0);
+		setHidden(false);
+		expect(FakeSource.all).toHaveLength(1);
+		FakeSource.all[0].send(hello); // it loaded a while ago
+		expect(heard).toHaveBeenCalledWith(hello);
+	});
+
+	it('opens nothing when it shows and nobody listens', async () => {
+		const { listen } = await freshLive();
+		const stop = listen(() => {});
+		setHidden(true);
+		stop();
+		setHidden(false);
+		expect(FakeSource.all).toHaveLength(1);
+	});
+
+	it('keeps its one stream when a page is shown for the first time', async () => {
+		const { listen } = await freshLive();
+		listen(() => {});
+		comeBack(); // every page gets a pageshow when it has loaded
+		expect(FakeSource.all).toHaveLength(1);
+		expect(FakeSource.all[0].closed).toBe(false);
+	});
+});
+
 describe('onNotices', () => {
 	it('runs once per burst of the chosen types', async () => {
 		const { onNotices } = await freshLive();
@@ -206,6 +301,20 @@ describe('onNotices', () => {
 		FakeSource.all[0].send({ type: 'states' });
 		vi.advanceTimersByTime(1000);
 		expect(run).not.toHaveBeenCalled();
+	});
+
+	it('runs when the stream comes back, whatever its types: one of them may have been missed', async () => {
+		const { onNotices } = await freshLive();
+		const run = vi.fn();
+		onNotices(['streams'], run);
+		FakeSource.all[0].send(hello); // the first: the page has just loaded
+		vi.advanceTimersByTime(1000);
+		expect(run).not.toHaveBeenCalled();
+		setHidden(true);
+		setHidden(false);
+		FakeSource.all[1].send(hello);
+		vi.advanceTimersByTime(1000);
+		expect(run).toHaveBeenCalledTimes(1);
 	});
 
 	it('stopping also drops a run still waiting', async () => {

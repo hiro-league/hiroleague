@@ -5,7 +5,7 @@ import { onNotices, type NoticeType } from '$kit/live';
 import { repeat } from '$kit/state/poll.svelte';
 
 export type ResourceOptions = {
-	/** Load again after these live notices (a burst of them counts once). */
+	/** Load again after these live notices (a burst of them counts once), and when the live stream comes back. */
 	on?: NoticeType[];
 	/** How long to wait for a burst of notices to end, in ms. Default 250. */
 	debounce?: number;
