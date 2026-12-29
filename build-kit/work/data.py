@@ -47,10 +47,10 @@ DEFAULT_REAL = [READS]  # a task started without flags, and an environment no ta
 Lists = dict[str, CopyList]
 
 
-def load(root: Path) -> Lists:
-    """Every copy list, from the repos under root (hiro-work: env0's, main's), the kit's tables on each app's own
-    database."""
-    lists = copylist.load_all(root, APPS)
+def load(root: Path, new: dict[str, Path] | None = None) -> Lists:
+    """Every copy list, from the repos under root (hiro-work: env0's, main's; `new`: where a new app's is until its
+    first merge), the kit's tables on each app's own database."""
+    lists = copylist.load_all(root, APPS, new)
     every = lists[CORE].every_app
     return {g: lst if g == CORE else copylist.with_kits_tables(lst, every, settings_db(g)) for g, lst in lists.items()}
 

@@ -96,10 +96,18 @@ def copy_lists() -> data.Lists:
     global _lists
     if _lists is None:
         try:
-            _lists = data.load(env_dir(0))
+            _lists = data.load(env_dir(0), new_apps())
         except data.copylist.ListError as exc:
             raise Stop(f"A copy list is wrong: {exc}") from exc
     return _lists
+
+
+def new_apps() -> dict[str, Path]:
+    """Where a new app's copy list is before its first merge: the environment of the task that makes it. A fix: env0
+    has none until then, so a new app's own environment couldn't be switched or started (MoneyHiro, Dec 29, 2026)."""
+    return {repo: env_dir(t.env) for t in load_tasks() if t.state == "working" and t.env for repo in t.repos
+            if repo in APPS and not (env_dir(0) / repo / data.copylist.FILE).exists()
+            and (env_dir(t.env) / repo / data.copylist.FILE).exists()}
 
 
 def main_of(repo: str) -> str:

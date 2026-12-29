@@ -10,6 +10,7 @@ const APPS: Record<string, string> = {
   train: 'TrainHiro',
   eval: 'EvalHiro',
   design: 'DesignHiro',
+  money: 'MoneyHiro',
   study: 'StudyHiro',
   reports: 'CodeHiro'
 };

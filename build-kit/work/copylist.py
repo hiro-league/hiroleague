@@ -313,10 +313,11 @@ def load(root: Path, group: str) -> CopyList:
     return parse(path.read_text(encoding="utf-8"), group, f"{repo_of(group)}/{FILE}")
 
 
-def load_all(root: Path, apps: list[str]) -> dict[str, CopyList]:
-    """The core's list, then each app's, in apps.toml's order; an app's setting the core's list already covers (the
+def load_all(root: Path, apps: list[str], new: dict[str, Path] | None = None) -> dict[str, CopyList]:
+    """The core's list, then each app's, in apps.toml's order; an app that isn't in root's repo yet (a new one, before
+    its first merge) is read under the folder `new` gives for it. An app's setting the core's list already covers (the
     kit's keys, or the pattern, for a setting with no `needs`) is refused: one line per thing."""
-    lists = {g: load(root, g) for g in [CORE, *apps]}
+    lists = {g: load((new or {}).get(g, root), g) for g in [CORE, *apps]}
     for g in apps:
         refuse_covered(lists[g], lists[CORE].every_app)
     return lists

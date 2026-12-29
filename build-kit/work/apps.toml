@@ -135,3 +135,21 @@ site_key = "designhiro_url"
 live_port = 8160
 copy_data = true
 deploy = "package"
+
+[[app]]
+repo = "moneyhiro"
+name = "money"
+title = "MoneyHiro"
+api_port = 21
+ui_port = 22
+backend = "backend"
+api = "uv run uvicorn moneyhiro.main:app --reload --reload-dir src --port {port} --timeout-graceful-shutdown 3"
+api_env = { DATA_DIR = "{data}" }
+frontend = "frontend"
+ui_api_env = "MONEYHIRO_API"
+data = "env"
+settings_db = "moneyhiro.db"
+site_key = "moneyhiro_url"
+live_port = 8170
+copy_data = true
+deploy = "package"

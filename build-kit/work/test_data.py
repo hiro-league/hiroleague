@@ -281,6 +281,14 @@ def test_an_app_without_a_copy_list_is_named(tmp_path):
         copylist.load_all(tmp_path, ["evalhiro"])
 
 
+def test_a_new_apps_copy_list_is_read_from_its_tasks_environment_until_its_first_merge(tmp_path):
+    main, making = tmp_path / "env0", tmp_path / "env3"
+    for root, repo, text in ((main, "hiroleague", CORE_LIST), (making, "evalhiro", APP_LISTS["studyhiro"])):
+        (root / repo).mkdir(parents=True)
+        (root / repo / "data.toml").write_text(text, "utf-8")
+    assert copylist.load_all(main, ["evalhiro"], {"evalhiro": making})["evalhiro"].group == "evalhiro"
+
+
 def test_what_a_folder_holds_that_its_list_doesnt_name_is_found(lists):
     names = ["homehiro.db", "homehiro.db-wal", "people", "streams", "streams.db.before-rebuild", "tts-cache"]
     assert copylist.unlisted(lists["homehiro"], names) == ["tts-cache"]
