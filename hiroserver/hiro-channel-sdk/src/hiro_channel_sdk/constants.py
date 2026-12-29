@@ -195,6 +195,10 @@ NOTIFY_MAX_RECIPIENTS: int = 10
 #   people.update    extension → core, {person_id, name?, role_id? | role_ids?, calls_them?, whatsapp?}
 #                    → {"person": {...}}; a field left out stays as it is. role_ids sets every role they hold;
 #                    role_id alone changes nothing when it is already their first role, else becomes their only one.
+#   people.photos    extension → core, {have?: {person_id: version}} → {"photos": {person_id: {version, type?, data?}}}:
+#                    everyone who has a photo, a square picture; type and data (base64) only where the app's version
+#                    isn't the one there is now. Who isn't in the answer has none: the app drops the one it keeps.
+#                    A photo that changes sends resource.changed for people, as any change of them.
 #   roles.add        extension → core, {name} → {"role": {...}}
 #   roles.rename     extension → core, {role_id, name} → {"role": {...}}
 #   roles.remove     extension → core, {role_id} → {} (refused while someone has it)
@@ -217,6 +221,7 @@ NOTIFY_MAX_RECIPIENTS: int = 10
 METHOD_PEOPLE_LIST: str = "people.list"
 METHOD_PEOPLE_ADD: str = "people.add"
 METHOD_PEOPLE_UPDATE: str = "people.update"
+METHOD_PEOPLE_PHOTOS: str = "people.photos"
 METHOD_ROLES_ADD: str = "roles.add"
 METHOD_ROLES_RENAME: str = "roles.rename"
 METHOD_ROLES_REMOVE: str = "roles.remove"

@@ -3,19 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from PIL import Image
 
 from hirocli.domain.admin_sign_in import give_sign_in
 from hirocli.domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from hirocli.domain.extensions import add_paired_extension
 from hirocli.domain.people import add_person
+from hirocli.domain.people_photos import photo_path, photo_version, remove_photo, set_photo
 from hirocli.runtime.people_for_extensions import (
     handle_people_add,
     handle_people_list,
+    handle_people_photos,
     handle_people_update,
     handle_roles_add,
     handle_roles_remove,
@@ -50,6 +55,31 @@ def test_the_list_carries_every_role_and_the_first(tmp_path: Path) -> None:
     add_person(tmp_path, name="Mark", role_ids=["kid", "adult"])
     person = asyncio.run(handle_people_list({}, _ctx(tmp_path)))["people"][0]
     assert person["role_ids"] == ["adult", "kid"] and person["role_id"] == "adult"
+
+
+def _picture(colour: str) -> bytes:
+    out = io.BytesIO()
+    Image.new("RGB", (40, 40), colour).save(out, format="PNG")
+    return out.getvalue()
+
+
+def test_an_extension_gets_each_photo_once(tmp_path: Path) -> None:
+    ctx = _ctx(tmp_path)
+    mia, sam, _none = (add_person(tmp_path, name=n, role_id="kid").person_id for n in ("Mia", "Sam", "Joe"))
+    set_photo(tmp_path, mia, _picture("red"))
+    set_photo(tmp_path, sam, _picture("blue"))
+    ask = lambda params: asyncio.run(handle_people_photos(params, ctx))["photos"]  # noqa: E731
+    first = ask({})
+    assert set(first) == {mia, sam}  # who has none isn't named
+    kept = photo_path(tmp_path, mia)
+    assert kept is not None and base64.b64decode(first[mia]["data"]) == kept.read_bytes() and first[mia]["type"] == "image/webp"
+    have = {p: its["version"] for p, its in first.items()}
+    assert ask({"have": have}) == {p: {"version": v} for p, v in have.items()}
+    remove_photo(tmp_path, sam)
+    again = ask({"have": {mia: "an older one", sam: have[sam]}})
+    assert set(again) == {mia} and again[mia]["version"] == photo_version(tmp_path, mia) and again[mia]["data"]
+    with pytest.raises(RequestRefused, match="have"):
+        ask({"have": ["mia"]})
 
 
 def test_an_extension_sets_several_roles_or_one(tmp_path: Path) -> None:

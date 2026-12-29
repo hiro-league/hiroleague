@@ -16,7 +16,7 @@ from PIL import Image
 
 from .conversation_channel_photo import square_webp
 from .data_store import data_dir
-from .people import PeopleError, Person, get_person, people_changed
+from .people import PeopleError, Person, get_person, list_people, people_changed
 
 log = Logger.get("PEOPLE")
 
@@ -50,6 +50,21 @@ def photo_path(workspace_path: Path, person_id: str) -> Path | None:
         return None
     path = _photo_file(workspace_path, person_id)
     return path if path.is_file() else None
+
+
+def photos(workspace_path: Path, have: dict[str, str]) -> dict[str, tuple[str, bytes | None]]:
+    """Everyone's who has one: its version, and the picture itself where ``have`` holds another version or none."""
+    out: dict[str, tuple[str, bytes | None]] = {}
+    for person in list_people(workspace_path):
+        version = photo_version(workspace_path, person.person_id)
+        if not version:
+            continue
+        try:
+            known = have.get(person.person_id) == version
+            out[person.person_id] = (version, None if known else _photo_file(workspace_path, person.person_id).read_bytes())
+        except FileNotFoundError:  # removed just now: they have none
+            continue
+    return out
 
 
 def set_photo(workspace_path: Path, person_id: str, image: bytes) -> str:

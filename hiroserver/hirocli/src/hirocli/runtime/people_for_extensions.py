@@ -1,6 +1,6 @@
 """The family list for extensions (the plan's Phase 6).
 
-HomeHiro reads the core's people and roles (``people.list``), adds or changes them
+HomeHiro reads the core's people and roles (``people.list``, and their photos: ``people.photos``), adds or changes them
 when its admin does that in HomeHiro (``people.add``, ``people.update``, ``roles.*``),
 and is told to read again when anything changes (``resource.changed`` for ``people``, sent to
 every connected app by the one sender, resource_change_broadcaster.py). Contract: hiro_channel_sdk.constants.
@@ -12,6 +12,7 @@ tools call), run in a worker thread so the event loop never waits on SQLite.
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from typing import Any
 from hiro_channel_sdk.constants import (
     METHOD_PEOPLE_ADD,
     METHOD_PEOPLE_LIST,
+    METHOD_PEOPLE_PHOTOS,
     METHOD_PEOPLE_UPDATE,
     METHOD_ROLES_ADD,
     METHOD_ROLES_IMPORT_RIGHTS,
@@ -40,6 +42,7 @@ from ..domain.people import (
     rename_role,
     update_person,
 )
+from ..domain.people_photos import photos
 from .ai_for_extensions import _caller_name
 from .request_handler import EXTENSIONS_ONLY, RequestContext, RequestRefused
 from .whatsapp_for_extensions import sender_label
@@ -77,6 +80,20 @@ async def handle_people_list(params: dict[str, Any], ctx: RequestContext) -> dic
     roles = await asyncio.to_thread(roles_for_extension, workspace_path, await _caller_name(ctx))
     log.fineinfo(f"⬆️ People list served — {sender_label(ctx)}", count=len(people))
     return {"people": [for_extension(p) for p in people], "roles": roles}
+
+
+async def handle_people_photos(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    have = params.get("have") or {}
+    if not isinstance(have, dict):
+        raise RequestRefused("invalid_params", "have must be {person_id: version}")
+    found = await asyncio.to_thread(photos, _workspace(ctx), {str(k): str(v) for k, v in have.items()})
+    sent = sum(data is not None for _, data in found.values())
+    log.fineinfo(f"⬆️ People's photos served — {sender_label(ctx)}", count=len(found), sent=sent)
+    return {"photos": {
+        person_id: {"version": version} if data is None
+        else {"version": version, "type": "image/webp", "data": base64.b64encode(data).decode()}
+        for person_id, (version, data) in found.items()
+    }}
 
 
 def _str(params: dict[str, Any], key: str) -> str | None:
@@ -196,6 +213,7 @@ async def handle_roles_import_rights(params: dict[str, Any], ctx: RequestContext
 # (method, handler, who may call it) — merged into request_methods' table.
 PEOPLE_REQUEST_HANDLERS: tuple[tuple[str, Any, frozenset[str]], ...] = (
     (METHOD_PEOPLE_LIST, handle_people_list, EXTENSIONS_ONLY),
+    (METHOD_PEOPLE_PHOTOS, handle_people_photos, EXTENSIONS_ONLY),
     (METHOD_PEOPLE_ADD, handle_people_add, EXTENSIONS_ONLY),
     (METHOD_PEOPLE_UPDATE, handle_people_update, EXTENSIONS_ONLY),
     (METHOD_ROLES_ADD, handle_roles_add, EXTENSIONS_ONLY),
