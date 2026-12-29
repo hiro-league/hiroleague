@@ -7,13 +7,14 @@ Hiro remembers everyone who may talk to it: being remembered is no right of its 
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from pathlib import Path
 
 from hiro_channel_sdk.access import allowed
 
 from .access import admin_access
 from .core_features import CORE_BY_ID
-from .data_store import chat_user_id
+from .data_store import chat_user_id, person_of_chat_user
 from .pairing import device_person_id
 from .people import OWNER_ROLE, Person, get_person, list_people
 
@@ -50,6 +51,16 @@ def chat_user_for(workspace_path: Path, person: Person | None, people: list[Pers
         return None if people else chat_user_id(workspace_path, "", owner=True)
     owner = owner_person(people)
     return chat_user_id(workspace_path, person.person_id, owner=owner is not None and person.person_id == owner.person_id)
+
+
+def chat_user_people(workspace_path: Path, user_ids: Iterable[int]) -> dict[int, Person | None]:
+    """Whose each chat user is: the seeded one is the owner's before they talk (as in ``chat_user_for``). None for a
+    person no longer in the family list, or with no list yet."""
+    people = list_people(workspace_path)
+    known = {p.person_id: p for p in people}
+    owner = owner_person(people)
+    found = {uid: person_of_chat_user(workspace_path, uid) for uid in set(user_ids)}
+    return {uid: known.get(pid) if pid else owner for uid, pid in found.items()}
 
 
 def device_owner(workspace_path: Path, device_id: str) -> tuple[Person | None, int | None]:

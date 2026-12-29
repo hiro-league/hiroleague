@@ -34,13 +34,11 @@ def test_default_prefs_have_graph_section_off() -> None:
     assert prefs.graph.small_profile is None
 
 
-def test_graph_job_presets_are_deterministic() -> None:
-    # The old graphiti_extraction / graphiti_small presets live on as the jobs' preset tuning.
+def test_the_graphs_two_steps_think_at_medium_with_room_for_a_long_answer() -> None:
     for job in ("graph_extraction", "graph_small"):
-        assert JOB_PRESETS[job].thinking == "off"
-        assert JOB_PRESETS[job].temperature == 0.0
-    # Extraction tier gets the larger budget; unset, both run on the default profile.
-    assert JOB_PRESETS["graph_extraction"].max_tokens > JOB_PRESETS["graph_small"].max_tokens
+        preset = JOB_PRESETS[job]
+        assert (preset.thinking, preset.temperature, preset.max_tokens) == ("medium", 0.0, 16000)
+    # Unset, both run on the default profile.
     assert JOB_PRESETS["graph_small"].when_empty == JOB_PRESETS["graph_extraction"].when_empty == "background"
 
 
@@ -74,6 +72,12 @@ def test_k_hop_bounds() -> None:
         GraphPreferences(k_hop=0)
     with pytest.raises(ValidationError):
         GraphPreferences(k_hop=4)
+
+
+def test_memory_search_reads_facts_and_people_by_default_and_a_saved_choice_stays() -> None:
+    assert WorkspacePreferences().graph.search_scope == "edges_and_nodes"
+    assert GraphPreferences().search_recipe == "rrf"  # it needs no reranker, which a new installation doesn't have
+    assert WorkspacePreferences.model_validate({"graph": {"search_scope": "edges"}}).graph.search_scope == "edges"
 
 
 def test_search_scope_accepts_edges_and_episodes() -> None:

@@ -26,6 +26,8 @@ from hiro_commons.timestamps import utc_iso, utc_now
 from .data_store import data_db_path, ensure_data_db, json_keys_set, writing
 from .media_store import audio_extension_for_media_type
 from .message_attachments import attachment_item
+from .message_marks import REPLY_TO_KEY, reply_to_in
+from .said import ON_PAGES_SQL
 
 log = Logger.get("MSG_STORE")
 
@@ -129,7 +131,8 @@ def _sync_persist_inbound(workspace_path: Path, msg: UnifiedMessage) -> int:
         body=text_body,
         # Kept before its turn: the turn's state ("received" until it starts), and where an answer goes, so a message
         # a restart left unanswered can still be told it was missed (runtime/missed_messages.py)
-        metadata={"agent": {"status": RECEIVED}, ROUTING_KEY: _reply_routing(msg)},
+        metadata={"agent": {"status": RECEIVED}, ROUTING_KEY: _reply_routing(msg),
+                  **({REPLY_TO_KEY: to} if (to := reply_to_in(msg.routing.metadata)) else {})},
         created_at=None,
     )
 
@@ -404,8 +407,10 @@ def _sync_list(
     after: str | None = None,
     after_id: str | None = None,
     limit: int | None = 50,
+    on_pages: bool = False,
 ) -> list[dict[str, Any]]:
-    """List messages oldest-first. ``limit`` None omits SQL LIMIT (all rows).
+    """List messages oldest-first. ``limit`` None omits SQL LIMIT (all rows). With ``on_pages``, only what a page that
+    shows the chat lists (``said.ON_PAGES_SQL``).
 
     Ordering is ``(created_at, external_id)`` so the device can resume from a
     compound cursor — without ``external_id`` as a tiebreaker, multiple rows
@@ -430,6 +435,8 @@ def _sync_list(
         else:
             where = "WHERE channel_id = ?"
             params = (channel_id,)
+        if on_pages:
+            where = f"{where} AND {ON_PAGES_SQL}"
 
         if limit is None:
             sql = f"SELECT * FROM messages {where} {order_clause}"
@@ -456,6 +463,7 @@ def _sync_history(
         after=after,
         after_id=after_id,
         limit=limit,
+        on_pages=True,
     )
     if not messages:
         return []

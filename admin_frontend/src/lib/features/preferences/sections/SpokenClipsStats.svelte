@@ -1,7 +1,7 @@
 <script lang="ts">
   import { errorMessage } from '$kit/api/client';
   /**
-   * Preferences → General → Spoken clips (Phase 7b): what the clip cache holds now and what it saved, beside
+   * Preferences → General → Logs, Spoken clips (Phase 7b): what the clip cache holds now and what it saved, beside
    * its size setting (`voice.clip_cache_mb`). Clips the extensions had spoken (an alert, a Speak node) are
    * kept, so the same words in the same voice are said again without paying for them.
    */

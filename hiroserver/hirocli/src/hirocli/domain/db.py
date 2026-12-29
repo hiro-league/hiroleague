@@ -125,6 +125,7 @@ _DDL = [
         whatsapp       TEXT NOT NULL DEFAULT '',
         whatsapp_reminders INTEGER NOT NULL DEFAULT 1,
         hiro_writes_first INTEGER,
+        replies_with   TEXT NOT NULL DEFAULT '',
         role_id        TEXT NOT NULL,
         sign_in        TEXT,
         password_hash  TEXT,
@@ -411,6 +412,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("people", "whatsapp_reminders", "INTEGER NOT NULL DEFAULT 1"),
     # Mind B: the owner's switch for whether Hiro may write to them first; NULL = never chosen (domain/people.py)
     ("people", "hiro_writes_first", "INTEGER"),
+    # How Hiro replies to them, text or voice; '' = as the house's setting says (domain/reply_ways.py)
+    ("people", "replies_with",  "TEXT NOT NULL DEFAULT ''"),
     ("people", "role_id",       "TEXT NOT NULL DEFAULT ''"),
     ("people", "sign_in",       "TEXT"),
     ("people", "password_hash", "TEXT"),

@@ -124,6 +124,7 @@ _DDL = [
         id           INTEGER PRIMARY KEY AUTOINCREMENT,
         user_id      INTEGER NOT NULL REFERENCES users(id),
         title        TEXT NOT NULL DEFAULT '',
+        emoji        TEXT NOT NULL DEFAULT '',
         prompt       TEXT NOT NULL DEFAULT '',
         about_person TEXT NOT NULL DEFAULT '',
         place        TEXT NOT NULL DEFAULT '',
@@ -508,6 +509,8 @@ _EXPECTED_COLUMNS: list[tuple[str, str, str]] = [
     ("reminders", "stays_worth", "INTEGER NOT NULL DEFAULT 0"),
     # reminders: the reminder agent's judgment of its five aspects, one short line each (JSON, "" = not written yet)
     ("reminders", "aspects", "TEXT NOT NULL DEFAULT ''"),
+    # reminders: the emoji that shows what it is about ("" = none chosen yet)
+    ("reminders", "emoji", "TEXT NOT NULL DEFAULT ''"),
     # memory_ingest_cursors
     ("memory_ingest_cursors", "last_ingested_id", "TEXT NOT NULL DEFAULT ''"),
     ("memory_ingest_cursors", "last_ingested_at", "TEXT NOT NULL DEFAULT ''"),

@@ -35,21 +35,21 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import sqlite3
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from hiro_commons.log import Logger
 
-from ...domain.preferences.defaults import LISTEN_PROFILE_ID
 from ..ai_ask.gate import Payer
+from .hints import Hints
 from .provider import ModelInfo, STTProvider, TranscriptionResult
 
 log = Logger.get("STT.SERVICE")
 
-# Speech to text has one model and no AI profile: its calls are filed, and limited, under its own daily limit
-# (``llm.stt_max_cost_day``), as the gate reads a profile's.
-LISTEN_PAYER = Payer("voice_notes", "listen", LISTEN_PROFILE_ID, "Speech to text")
+USE = "voice_notes"  # the use its calls are filed under, on the transcription profile Hiro listens with
 
 
 class STTService:
@@ -67,7 +67,13 @@ class STTService:
         *,
         workspace_path: Path | None = None,
         catalog_providers: dict[str, str] | None = None,
+        hints: Callable[[], Hints] | None = None,
+        payer: Payer | None = None,
     ) -> None:
+        # The transcription profile that pays, whose daily limit holds (none: a test, filed under no profile)
+        self._payer = payer or Payer(USE, "listen")
+        # The voice hints, read at each transcription (none: a test, nothing hinted)
+        self._hints = hints
         # The AI gate counts each transcription in this workspace's AI usage (none: a test, nothing counted), under
         # the catalog's provider id for each provider's name ("gemini" speaks for the catalog's "google").
         self._workspace_path = workspace_path
@@ -148,8 +154,7 @@ class STTService:
         ``"audio/webm"``). Forwarded to the provider so it can inform the
         upstream API about the actual encoding.
 
-        Extra keyword arguments are forwarded to the provider (e.g. ``language``,
-        ``prompt``, ``temperature`` for OpenAI).
+        The workspace's voice hints go with the audio. Extra keyword arguments are forwarded to the provider.
         """
         if not source:
             raise ValueError("Audio source is empty")
@@ -179,16 +184,26 @@ class STTService:
         audio_bytes = _resolve_audio_bytes(source, allow_url=allow_url)
         log.debug("Audio bytes resolved", byte_count=len(audio_bytes))
         if self._workspace_path is not None:
-            # Speech to text's daily limit (llm.stt_max_cost_day) is checked before the provider: GateLimitReached.
+            # The transcription profile's daily limit is checked before the provider: GateLimitReached.
             # Off the loop: it reads AI usage.
             from ..ai_ask.gate import check
 
-            await asyncio.to_thread(check, self._workspace_path, LISTEN_PAYER, "api")
+            await asyncio.to_thread(check, self._workspace_path, self._payer, "api")
+        hints = await self._current_hints()
         started = time.monotonic()
         try:
-            result = await provider.transcribe(
-                audio_bytes, model=effective_model, mime_type=mime_type, **kwargs,
-            )
+            try:
+                result = await provider.transcribe(
+                    audio_bytes, model=effective_model, mime_type=mime_type, hints=hints, **kwargs,
+                )
+            except Exception as exc:
+                if not (hints and _refused(exc)):
+                    raise
+                # A hint the model doesn't accept must not cost the person their voice message. A refused request was
+                # never transcribed, so it isn't paid twice.
+                log.warning("⚠️ The voice message model refused the request: asking again without the voice hints",
+                            model=effective_model, error=str(exc))
+                result = await provider.transcribe(audio_bytes, model=effective_model, mime_type=mime_type, **kwargs)
         except Exception:
             self._count(provider, effective_model, started, audio_seconds, None, failed=True)
             raise
@@ -201,6 +216,19 @@ class STTService:
         )
         return result
 
+    async def _current_hints(self) -> Hints:
+        """The voice hints as they are now. Unread ones are left out: the voice message is heard all the same."""
+        if self._hints is None:
+            return Hints()
+        try:
+            hints = await asyncio.to_thread(self._hints)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            log.warning("⚠️ The voice hints couldn't be read: the voice message goes without them", error=str(exc))
+            return Hints()
+        log.debug("Voice hints", languages=len(hints.languages), terms=len(hints.terms),
+                  free_text_chars=len(hints.free_text))
+        return hints
+
     def _count(
         self,
         provider: STTProvider,
@@ -211,7 +239,7 @@ class STTService:
         *,
         failed: bool = False,
     ) -> None:
-        """One transcription through the AI gate: counted under speech to text's limit (``LISTEN_PAYER``)."""
+        """One transcription through the AI gate: counted under the transcription profile."""
         if self._workspace_path is None:
             return
         from ..ai_ask.gate import record
@@ -229,7 +257,7 @@ class STTService:
             )
             cost = estimate.estimated_total if estimate.pricing_available else None
         record(
-            self._workspace_path, LISTEN_PAYER, kind="transcription", model_id=catalog_id,
+            self._workspace_path, self._payer, kind="transcription", model_id=catalog_id,
             tokens_in=audio_tokens, tokens_out=output_tokens, ms=int((time.monotonic() - started) * 1000),
             cost=cost, result="failed" if failed else "ok",
         )
@@ -248,6 +276,11 @@ class STTService:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+def _refused(exc: Exception) -> bool:
+    """Whether the provider refused the request itself (a 400 or a 422), under either SDK's name for its status."""
+    return (getattr(exc, "status_code", None) or getattr(exc, "code", None)) in (400, 422)
+
 
 def _resolve_audio_bytes(source: str, *, allow_url: bool = False) -> bytes:
     """Convert a source value (data URI, URL, or raw base64) to raw bytes. A URL is fetched only with ``allow_url``:

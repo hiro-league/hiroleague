@@ -11,6 +11,7 @@
   import Field from '$kit/ui/field.svelte';
   import Notice from '$kit/ui/notice.svelte';
   import PickSelect from '$kit/ui/pick-select.svelte';
+  import CheckboxField from '$kit/ui/checkbox-field.svelte';
   import SliderField from '$kit/ui/slider-field.svelte';
   import DailyLimitField from '$lib/catalog/DailyLimitField.svelte';
   import { dailyLimitProblem } from '$lib/catalog/daily-limit';
@@ -157,6 +158,7 @@
               <Input id="{uid}-at-once" type="number" min="1" step="1" bind:value={ai.draft.budget.atOnce} />
             </Field>
           </div>
+          <CheckboxField label="Warn me when 80% of the daily limit is used" bind:checked={ai.draft.budget.warnNearLimit} />
         </Section>
 
         <Section title="Fallback">

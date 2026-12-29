@@ -44,6 +44,17 @@
 		query = '';
 		highlighted = picked ? inner(picked.value) : '';
 	}
+	// The list is drawn before it is placed beside the box: whatever scrolls or focuses inside it then takes the whole
+	// page along. So Command doesn't scroll at the start, the search box is focused without scrolling, and the picked
+	// choice is brought into view by moving the list alone.
+	let list = $state<HTMLElement | null>(null);
+	let search = $state<HTMLInputElement | null>(null);
+	function shownFirst(e: Event) {
+		e.preventDefault();
+		search?.focus({ preventScroll: true });
+		const row = list?.querySelector<HTMLElement>('[data-checked="true"]');
+		if (list && row) list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - row.offsetHeight) / 2;
+	}
 	function pick(v: string) {
 		open = false;
 		if (v !== value) onchange(v);
@@ -73,10 +84,10 @@
 			{@render closed()}
 			<ChevronDown class="size-4 shrink-0 text-muted-foreground" />
 		</Popover.Trigger>
-		<Popover.Content class="w-(--bits-popover-anchor-width) min-w-64 p-0" align="start">
-			<Command.Root filter={commandFilter} bind:value={highlighted} label={label ?? 'Pick one'}>
-				<Command.Input class="text-xs" placeholder="Search {options.length}…" aria-label="Search {label ?? 'the list'}" autofocus bind:value={query} />
-				<Command.List class="max-h-64">
+		<Popover.Content class="w-(--bits-popover-anchor-width) min-w-64 p-0" align="start" onOpenAutoFocus={shownFirst}>
+			<Command.Root disableInitialScroll filter={commandFilter} bind:value={highlighted} label={label ?? 'Pick one'}>
+				<Command.Input class="text-xs" placeholder="Search {options.length}…" aria-label="Search {label ?? 'the list'}" bind:ref={search} bind:value={query} />
+				<Command.List class="max-h-64" bind:ref={list}>
 					<Command.Empty class="px-2 py-1.5 text-left text-xs text-muted-foreground">Nothing matches “{query.trim()}”.</Command.Empty>
 					{#each options as o (o.value)}
 						<Command.Item

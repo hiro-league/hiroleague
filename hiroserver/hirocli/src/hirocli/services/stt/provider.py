@@ -16,6 +16,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
+from .hints import HintFields, Hints
+
 
 @dataclass(frozen=True)
 class TranscriptionResult:
@@ -71,12 +73,19 @@ class STTProvider(ABC):
         Called only when is_available() is True.
         """
 
+    @classmethod
+    def hint_fields(cls, model: str, hints: Hints) -> HintFields:
+        """The voice hints as this model takes them. The request is built from this answer and the settings page
+        shows it, so they can't tell two stories."""
+        return HintFields()
+
     @abstractmethod
     async def transcribe(
         self,
         audio_bytes: bytes,
         *,
         model: str | None = None,
+        hints: Hints = Hints(),
         **kwargs: object,
     ) -> TranscriptionResult:
         """Transcribe raw audio bytes and return the transcript + usage metadata.
@@ -85,5 +94,6 @@ class STTProvider(ABC):
             audio_bytes: Raw audio data (WAV, MP3, M4A, WEBM, etc.).
             model:       Model ID to use (must be one from supported_models()).
                          When None the provider uses its own default.
-            **kwargs:    Provider-specific options (language, prompt, temperature, …).
+            hints:       What to expect in the audio (``hint_fields``).
+            **kwargs:    Provider-specific options.
         """

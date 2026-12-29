@@ -4,7 +4,7 @@
 
 - picks the profile: the one given (a copy's own pick), else ``ai.uses["<extension>:<use>"]``;
   neither → ``no_profile``;
-- walks profile → fallback → … (at most AI_MAX_FALLBACKS after the first, never a loop) and moves
+- walks profile → fallback → … (at most MAX_FALLBACKS after the first, never a loop) and moves
   on when a profile is over its limit (``max_cost_day``, a plan's calls at its plan's price; ``max_per_hour`` for plan
   and local models), its provider fails or times out, it can't take what was sent (pictures,
   sound), or ``local_only`` rules it out (a camera's pictures may stay in the home);
@@ -42,7 +42,7 @@ from hiro_commons.log import Logger
 from hiro_commons.logging_foundation import story
 
 from ...domain.credential_store import CredentialStore
-from ...domain.preferences import AI_MAX_FALLBACKS, AiProfile, LocalServerSettings, WorkspacePreferences
+from ...domain.preferences import MAX_FALLBACKS, AiProfile, LocalServerSettings, WorkspacePreferences
 from ...domain.workspace import workspace_id_for_path
 from ..ai_usage import HIRO_SOURCE, UsageCall
 from . import local_servers, usage
@@ -199,7 +199,7 @@ class AskRunner:
         walk = _Walk()
         seen: list[str] = []
         current: str | None = pid
-        while current and current not in seen and len(seen) <= AI_MAX_FALLBACKS:
+        while current and current not in seen and len(seen) <= MAX_FALLBACKS:
             seen.append(current)
             profile = profiles.get(current)
             if profile is None:

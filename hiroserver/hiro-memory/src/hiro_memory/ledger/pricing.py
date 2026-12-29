@@ -56,6 +56,8 @@ def price_row(row: dict[str, Any], catalog: Any) -> dict[str, Any]:
                 input_tokens=to_int(row.get("input_tokens")),
                 output_tokens=to_int(row.get("output_tokens")),
                 cached_input_tokens=to_int(row.get("cached_input_tokens")),
+                cache_write_5m_tokens=to_int(row.get("cache_write_5m_tokens")),
+                cache_write_1h_tokens=to_int(row.get("cache_write_1h_tokens")),
             )
     except Exception as exc:
         log.warning(

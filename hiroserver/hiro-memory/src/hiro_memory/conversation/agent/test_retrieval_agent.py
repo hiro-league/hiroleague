@@ -2,9 +2,9 @@
 
 Reduce removed (2026-06): the loop runs a tool-bound SEARCH phase (``bind_tools``) and ends two
 ways — exit A (the model emits a no-tool turn whose content IS the answer, reused with no extra
-call) or exit B (the turn budget is exhausted while still searching, so ONE tool-free
-``_final_answer_turn`` composes the answer). ``ScriptedChatModel`` replays responses in order across
-both the bound search turns and the unbound final turn (shared cursor); :func:`ai_final` is a plain
+call) or exit B (the turn budget is exhausted while still searching, so ONE
+``_final_answer_turn``, where no search runs, composes the answer). ``ScriptedChatModel`` replays responses in order across
+both the search turns and the final turn (shared cursor); :func:`ai_final` is a plain
 answer reply, :func:`ai_text` a plain no-tool turn.
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import time
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -202,6 +203,37 @@ async def test_no_verbatim_fallback_when_loop_already_recalled() -> None:
     result = await _run(model=model, memory=_memory(graph=graph))
     assert result.accumulator.size() == 1
     assert len(graph.search_calls) == 1  # the loop's one search only — no extra fallback search
+
+
+class _BoundModel(ScriptedChatModel):
+    """The scripted model, noting for each call whether the tools were bound."""
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Any:
+        return self.bind(tools=[t.name for t in tools])
+
+    def _generate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> Any:
+        self.__dict__.setdefault("calls", []).append((kwargs.get("tools"), list(messages)))
+        return super()._generate(messages, stop, run_manager)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("last", ["answers", "searches again"])
+async def test_the_final_turn_keeps_the_search_turns_tools_and_runs_no_search(last: str, caplog) -> None:
+    """Claude 5.6 refuses the call when the tool list changes under thinking it is sent back, so the final turn has
+    the search turns' tools and their messages as they were; a search it asks for isn't run."""
+    graph = _SlowFakeGraph(hits=[_hit("e1", "Budget is $50")])
+    final = ai_final("The budget is $50.") if last == "answers" else _search_call(_q("again"))
+    model = _BoundModel(responses=[_search_call(_q("budget")), final])
+    result = await _run(
+        model=model, memory=_memory(graph=graph), question="What's the budget?",
+        limits=RetrievalAgentLimits(max_agent_turns=1),
+    )
+    (search_tools, searched), (final_tools, finished) = model.calls
+    assert search_tools == final_tools == ["search_memory"]
+    assert finished[: len(searched)] == searched
+    assert len(graph.search_calls) == 1
+    assert result.answer_text == ("The budget is $50." if last == "answers" else "")
+    assert ("asked to search again" in caplog.text) == (last != "answers")
 
 
 @pytest.mark.asyncio

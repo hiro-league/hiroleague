@@ -204,15 +204,6 @@ def test_installed_environment_of_a_unit_that_isnt_there_is_empty(monkeypatch, t
     assert sd.installed_environment("hiro") == {"HIRO_DATA_DIR": "/d"}
 
 
-@pytest.mark.skipif(not hasattr(os, "chown"), reason="needs POSIX file ownership")
-def test_write_env_file_takes_a_group_and_a_mode(tmp_path) -> None:
-    """The Mac's secrets file: the administrator's, readable by the core's account through its group (0640)."""
-    user = sd.ServiceUser(name="me", uid=os.getuid(), gid=os.getgid(), group="me", home=tmp_path)
-    path = tmp_path / "hiro.env"
-    assert sd.write_env_file(path, "# first\n", user, group=os.getgid(), mode=0o640) is True
-    assert (path.stat().st_mode & 0o777) == 0o640
-
-
 def test_a_unit_with_a_watchdog_lets_its_main_process_say_it_lives() -> None:
     # Ground B, phase 12: the core's watcher thread says "I'm alive"; a program whose every thread froze is ended
     lines = _unit_lines(sd.render_unit(_spec(watchdog_s=120)))

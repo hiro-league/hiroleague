@@ -32,6 +32,7 @@
     ['inbound_id'],
     ['input_tokens', 'output_tokens'],
     ['cached_input_tokens', 'reasoning_tokens'],
+    ['cache_write_5m_tokens', 'cache_write_1h_tokens'],
     ['pricing_version', 'decision_kind'],
     ['error_code'],
     ['row_kind'],

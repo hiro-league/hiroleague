@@ -9,12 +9,14 @@ const person = (person_id: string, hiro_writes_first: boolean): Person => ({
   whatsapp: '',
   whatsapp_reminders: true,
   hiro_writes_first,
+  replies_with: '',
   role_id: 'adult',
   role_ids: ['adult'],
   sign_in: null,
   has_sign_in: false,
   created_at: '',
-  updated_at: ''
+  updated_at: '',
+  photo: ''
 });
 
 describe('whom Hiro may write to first', () => {

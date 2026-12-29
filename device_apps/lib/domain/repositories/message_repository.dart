@@ -1,4 +1,5 @@
 import '../models/message/message.dart';
+import '../models/message/message_marks.dart';
 import '../models/message/message_status.dart';
 
 /// A message this device sent that the core hasn't confirmed, as kept on the
@@ -11,6 +12,7 @@ class UnconfirmedMessage {
     required this.body,
     required this.timestamp,
     this.audio,
+    this.replyTo,
   });
 
   final String id;
@@ -21,6 +23,9 @@ class UnconfirmedMessage {
 
   /// A voice note's recording, kept on the device (null for text).
   final UnconfirmedAudio? audio;
+
+  /// The earlier message it replies to.
+  final QuotedMessage? replyTo;
 }
 
 class UnconfirmedAudio {
@@ -55,7 +60,13 @@ abstract class MessageRepository {
     required String body,
     required DateTime timestamp,
     String? metadata,
+    QuotedMessage? replyTo,
   });
+
+  /// The core's number for a chat; null for one it hasn't made yet.
+  Future<int?> serverChannelId(String channelId);
+
+  Future<void> setEmojis(String messageId, MessageEmojis emojis);
 
   Future<void> upsertLocalAudioAttachment({
     required String messageId,

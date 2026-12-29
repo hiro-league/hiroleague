@@ -7,7 +7,8 @@ hiro-work reads them for both copies (hiro-docs standards/workflow.md, "Data and
   SQLite's backup), `"link"` hard-linked (pictures), `"none"` left out.
 
 A list is a TOML file at the repo's root. The core's (the HiroLeague repo's) describes its workspace and holds
-`[every_app]`, what the backend kit writes to every app's setting table; each app's describes its data folder.
+`[every_app]`, what the backend kit writes to every app's own database (its per-place settings and tables) and what a
+column holding a secret is named like (`secret_columns`); each app's describes its data folder.
 
     live = "~/homehiro/data"            # its data folder on Simone
 
@@ -18,6 +19,8 @@ A list is a TOML file at the repo's root. The core's (the HiroLeague repo's) des
     envs = "copy"                        # env0 -> env1..env9: copy | link | none
     place_tables = ["websession"]        # a database's per-place tables: never from live, env0's own rows kept
     optional = false                     # true: skipped, not failed, when it can't be read (a locked file)
+    copied_columns = { "people.password_hash" = "..." }  # a column named like a secret that is copied, and why: a copy
+                                         # from live stops on one that is neither here nor in a per-place table
     why = "..."                          # always: what it is and why it comes along (or doesn't)
 
     [[setting]]                          # a per-place row of its setting table: never from live, env0's own kept
@@ -56,7 +59,7 @@ from __future__ import annotations
 import fnmatch
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 FILE = "data.toml"
@@ -81,6 +84,12 @@ class Item:
     why: str
     place_tables: tuple[str, ...] = ()
     optional: bool = False
+    copied_columns: tuple[tuple[str, str], ...] = ()  # ("table.column", why)
+
+    @property
+    def decided(self) -> list[str]:
+        """What the list says of a database's secrets: its per-place tables, and the columns it copies ("table.column")."""
+        return [*self.place_tables, *(c for c, _ in self.copied_columns)]
 
     @property
     def pattern(self) -> bool:
@@ -136,6 +145,8 @@ class Secret:
 class EveryApp:
     place_key_pattern: str = ""
     place_keys: tuple[str, ...] = ()
+    place_tables: tuple[str, ...] = ()
+    secret_columns: str = ""
 
 
 @dataclass(frozen=True)
@@ -185,14 +196,21 @@ def parse(text: str, group: str, name: str = FILE) -> CopyList:
     items = []
     for n, d in enumerate(doc["item"], 1):
         where = f"{name}, item {n} ({d.get('path', '?')})"
-        _fields(d, where, {"path", "kind", "live", "envs", "why"}, {"place_tables", "optional"})
+        _fields(d, where, {"path", "kind", "live", "envs", "why"}, {"place_tables", "optional", "copied_columns"})
         _one_of(d["kind"], KINDS, where + ", kind")
         _one_of(d["live"], LIVE, where + ", live")
         _one_of(d["envs"], ENVS, where + ", envs")
         item = Item(d["path"], d["kind"], d["live"], d["envs"], d["why"], tuple(d.get("place_tables", ())),
-                    bool(d.get("optional", False)))
+                    bool(d.get("optional", False)), tuple(d.get("copied_columns", {}).items()))
         if item.place_tables and item.kind != "database":
             raise ListError(f"{where}: only a database has place_tables")
+        if item.copied_columns and item.kind != "database":
+            raise ListError(f"{where}: only a database has copied_columns")
+        for column, why in item.copied_columns:
+            if not re.fullmatch(r"\w+\.\w+", column) or not str(why).strip():
+                raise ListError(f"{where}, copied_columns: {column}: a table.column, with why it is copied")
+            if column.split(".")[0] in item.place_tables:
+                raise ListError(f"{where}, copied_columns: {column}: its table is per-place, so never copied")
         if item.kind == "database" and item.pattern:
             raise ListError(f"{where}: a database is named, not a pattern")
         if item.envs == "link" and item.kind != "folder":
@@ -272,8 +290,13 @@ def parse(text: str, group: str, name: str = FILE) -> CopyList:
         e = doc.get("every_app")
         if e is None:
             raise ListError(f"{name}: the core's list holds [every_app]")
-        _fields(e, f"{name}, every_app", {"place_key_pattern", "place_keys"}, set())
-        every = EveryApp(e["place_key_pattern"], tuple(e["place_keys"]))
+        _fields(e, f"{name}, every_app", {"place_key_pattern", "place_keys"}, {"place_tables", "secret_columns"})
+        try:
+            re.compile(e.get("secret_columns", ""))
+        except re.error as exc:
+            raise ListError(f"{name}, every_app: secret_columns isn't a pattern: {exc}") from exc
+        every = EveryApp(e["place_key_pattern"], tuple(e["place_keys"]), tuple(e.get("place_tables", ())),
+                         e.get("secret_columns", ""))
     return CopyList(group, doc["live"], tuple(items), tuple(settings), tuple(switches), tuple(env), every,
                     tuple(secrets))
 
@@ -314,6 +337,14 @@ def refuse_covered(lst: CopyList, every: EveryApp) -> None:
                             "per-place (every_app): drop the line")
 
 
+def with_kits_tables(lst: CopyList, every: EveryApp, own_db: str) -> CopyList:
+    """An app's list with the kit's per-place tables on its own database, whether its list names them or not. A fix:
+    CodeHiro took the kit's sign-in and its list didn't name websession, so live's sessions would have been copied."""
+    return replace(lst, items=tuple(
+        replace(i, place_tables=tuple(dict.fromkeys((*i.place_tables, *every.place_tables)))) if i.path == own_db else i
+        for i in lst.items))
+
+
 def unlisted(lst: CopyList, names: list[str]) -> list[str]:
     """The names in a data folder that no item covers: copied nowhere until they are listed. A database's -wal and
     -shm files go with it."""
@@ -346,7 +377,14 @@ def changes(old: CopyList | None, new: CopyList) -> list[tuple[str, bool]]:
                              f"{', '.join(i.place_tables) or 'none'}")
             widens = (was.live == "own" and i.live == "copy") or bool(set(was.place_tables) - set(i.place_tables))
             out.append((f"~ {i.path}: {'; '.join(moves)}", widens))
+        copied = {c for c, _ in was.copied_columns} if was else set()
+        out += [(f"~ {i.path}: copies {c}, named like a secret", True) for c, _ in i.copied_columns if c not in copied]
     out += [(f"- {p}", False) for p in before]
+    if old and old.every_app and new.every_app:
+        out += [(f"- every app's table {t}: no longer per place", True)
+                for t in old.every_app.place_tables if t not in new.every_app.place_tables]
+        if old.every_app.secret_columns != new.every_app.secret_columns:
+            out.append(("~ what a secret's column is named like", bool(old.every_app.secret_columns)))
     keys = {s.key for s in old.settings} if old else set()
     for s in new.settings:
         if s.key not in keys:

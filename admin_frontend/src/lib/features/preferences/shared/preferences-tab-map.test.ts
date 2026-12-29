@@ -18,9 +18,11 @@ describe('tabForPreferencePath (preferences tab map)', () => {
   });
 
   it('routes subtree, override, and split paths to the right tab', () => {
-    expect(tabForPreferencePath('llm.chat_profile')).toBe('models');
-    // Phase 7b step 5: Hiro's voice renders on General; the other `voice.*` paths are the Catalog's.
-    expect(tabForPreferencePath('voice.hiro_profile')).toBe('models');
+    expect(tabForPreferencePath('llm.vision_profile')).toBe('models');
+    // Hiro's chat and voice render on the Hiro tab; the other `voice.*` paths are the Catalog's.
+    expect(tabForPreferencePath('llm.chat_profile')).toBe('hiro');
+    expect(tabForPreferencePath('voice.hiro_profile')).toBe('hiro');
+    expect(tabForPreferencePath('feelings.way')).toBe('hiro');
     expect(tabForPreferencePath('voice.profiles')).toBeNull();
     expect(tabForPreferencePath('media.input.voice')).toBe('models');
     expect(tabForPreferencePath('memory.search.enabled')).toBe('agent');
@@ -30,6 +32,9 @@ describe('tabForPreferencePath (preferences tab map)', () => {
     expect(tabForPreferencePath('memory.retrieval.profile')).toBe('graph-engine');
     expect(tabForPreferencePath('memory.retrieval.prompts')).toBe('graph-engine');
     expect(tabForPreferencePath('chat.instructions')).toBe('agent');
+    expect(tabForPreferencePath('chat.tools_off')).toBe('skills-tools');
+    expect(tabForPreferencePath('reminders.agent_prompt')).toBe('features');
+    expect(tabForPreferencePath('limits.gap_hours')).toBe('features');
     expect(tabForPreferencePath('knowledge.retrieval.top_k')).toBe('knowledge');
     // `graph.backend` is a longer-prefix override that beats the broad `graph` rule.
     expect(tabForPreferencePath('graph.backend')).toBe('knowledge');

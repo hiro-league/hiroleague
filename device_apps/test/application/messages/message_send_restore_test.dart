@@ -13,7 +13,6 @@ import 'package:device_apps/application/auth/auth_state.dart';
 import 'package:device_apps/application/gateway/gateway_notifier.dart';
 import 'package:device_apps/application/gateway/gateway_state.dart';
 import 'package:device_apps/application/messages/message_send_notifier.dart';
-import 'package:device_apps/application/policy/policy_notifier.dart';
 import 'package:device_apps/core/logging/app_talker.dart';
 import 'package:device_apps/data/remote/gateway/gateway_contract.dart';
 import 'package:device_apps/data/remote/gateway/unified_message.dart';
@@ -148,7 +147,6 @@ void main() {
         authProvider.overrideWith(_Auth.new),
         messageRepositoryProvider.overrideWithValue(store),
         audioStorageProvider.overrideWithValue(recordings),
-        channelVoiceReplyEnabledProvider(_channel).overrideWithValue(false),
       ],
     );
     addTearDown(container.dispose);

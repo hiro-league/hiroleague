@@ -104,6 +104,14 @@ def test_token_usage_default_branch(catalog) -> None:
     assert priced["pricing_version"]
 
 
+def test_what_claude_is_asked_to_keep_is_priced_on_its_row(catalog) -> None:
+    row = {"provider": "anthropic", "model": "anthropic:claude-sonnet-5-6", "input_tokens": 10_000,
+           "output_tokens": 0, "cached_input_tokens": 6_000, "cache_write_5m_tokens": 2_000,
+           "cache_write_1h_tokens": 1_000}
+    # 1,000 plain at $2, 6,000 read at $0.10, 2,000 kept 5 minutes at $2.50, 1,000 kept an hour at $4 a million
+    assert float(price_row(row, catalog)["cost_usd"]) == pytest.approx(0.0116)
+
+
 def test_no_model_skips_pricing(catalog) -> None:
     priced = price_row({"provider": "openai", "input_tokens": 10}, catalog)
     assert priced["cost_usd"] == ""

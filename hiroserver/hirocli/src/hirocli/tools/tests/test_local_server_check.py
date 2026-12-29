@@ -61,3 +61,43 @@ def test_a_server_the_person_set_up_that_stops_answering_warns(
     [line] = _lines(caplog)
     assert line.levelno == logging.WARNING
     assert "lm_studio · offline" in line.getMessage()
+
+
+def test_a_page_that_watches_shares_the_last_answer_and_a_check_always_asks(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    CredentialStore(workspace, "w").set_local_endpoint("ollama", "http://192.168.1.90:11434")
+    asked: list[str] = []
+    up = False
+
+    def probe(provider_id: str, base_url: str) -> list:
+        asked.append(base_url)
+        if not up:
+            raise LocalServerError("off")
+        return []
+
+    monkeypatch.setattr(ai_tools, "probe_local_models", probe)
+    check = LocalServerCheckTool().execute
+    first = check(provider_id="ollama", fresh=False)
+    again = check(provider_id="ollama", fresh=False)
+    assert len(asked) == 1 and (again.state, again.error, again.checked_at) == ("down", "off", first.checked_at)
+    up = True
+    assert check(provider_id="ollama").state == "up" and len(asked) == 2
+    assert check(provider_id="ollama", fresh=False).state == "up" and len(asked) == 2
+    # Another address is another server: the old one's answer isn't its
+    CredentialStore(workspace, "w").set_local_endpoint("ollama", "http://192.168.1.91:11434")
+    check(provider_id="ollama", fresh=False)
+    assert asked[-1].endswith("91:11434")
+    monkeypatch.setattr(ai_tools, "ANSWER_KEPT_S", 0.0)
+    check(provider_id="ollama", fresh=False)
+    assert len(asked) == 4
+
+
+def test_a_server_that_stays_off_warns_once(workspace: Path, caplog: pytest.LogCaptureFixture) -> None:
+    CredentialStore(workspace, "w").set_local_endpoint("lm_studio", "http://192.168.1.90:1234")
+    caplog.set_level(logging.DEBUG)
+    for _ in range(3):
+        LocalServerCheckTool().execute(provider_id="lm_studio")
+    assert [r.levelno for r in caplog.records if "Local server" in r.getMessage()] == [
+        logging.WARNING, logging.DEBUG, logging.DEBUG]

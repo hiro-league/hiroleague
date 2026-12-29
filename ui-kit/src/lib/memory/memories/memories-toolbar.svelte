@@ -29,6 +29,7 @@
 		filters: Record<MemoryFilterKey, string>;
 		setFilter: (key: MemoryFilterKey, value: string) => void;
 		groupsForMemoryFilterDropdown?: { value: string; label: string }[];
+		/** Empty: no Character filter. */
 		characterOptions: { value: string; label: string }[];
 		sourcesForMemoryFilterDropdown: { value: string; label: string }[];
 		/** Offer "Clear memories" (row filter active + relation facts in view). */
@@ -57,14 +58,16 @@
 					options={groupsForMemoryFilterDropdown}
 				/>
 			{/if}
-			<FilterSelect
-				label="Character"
-				value={filters.mem_char}
-				onValueChange={(v) => setFilter('mem_char', v)}
-				placeholder="All characters"
-				class="min-w-[10rem]"
-				options={characterOptions}
-			/>
+			{#if characterOptions.length > 0}
+				<FilterSelect
+					label="Character"
+					value={filters.mem_char}
+					onValueChange={(v) => setFilter('mem_char', v)}
+					placeholder="All characters"
+					class="min-w-[10rem]"
+					options={characterOptions}
+				/>
+			{/if}
 			<FilterSelect
 				label="Source"
 				value={filters.mem_source}

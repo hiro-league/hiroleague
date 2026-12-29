@@ -7,11 +7,16 @@ their folder may grow. The owner's to change, in Preferences › General › Log
   saved before the setting existed keeps them, as it did (``WorkspacePreferences._keep_words_of_a_house``).
 - ``folder_limit_mb``: the core's logs folder never grows past it. Past it, the oldest whole files go first, across
   every part's logs, so every part keeps the same days (hiro_commons.logging_foundation.daily.limit).
+- ``langsmith``: each AI call's trace (its prompt, its answer, its steps) goes to the owner's own LangSmith account
+  (runtime/ai_traces.py). Off until the owner turns it on: it takes the family's words out of the house. Its switch
+  saves at once with its own route (routes/langsmith.py), so the page's Save leaves it out.
 """
 
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
+
+from .defaults import pref_field
 
 DEFAULT_FOLDER_LIMIT_MB = 2048
 LEAST_FOLDER_LIMIT_MB = 50
@@ -32,4 +37,10 @@ class LogsPreferences(BaseModel):
         le=1_000_000,
         title="Logs folder size limit (MB)",
         description="Past it, the oldest days of every part's logs are deleted first. Today's are always kept.",
+    )
+    langsmith: bool = pref_field(
+        save_skip=True,
+        default=False,
+        title="Send AI traces to LangSmith",
+        description="Each AI call's prompt, answer and steps go to your own LangSmith account.",
     )

@@ -26,6 +26,7 @@ class LookUpTool(Tool):
     # Whoever may talk to Hiro: it reads only what they told Hiro, and their own conversation
     right = ToolRight("assistant", "talk")
     available_to_hiro = "always"
+    built_in = True
     surfaces = frozenset()  # a chat's only: whose facts and which messages is the running turn's
     shown_as = "Look up"
     shown_help = "Hiro reads what it knows about the person, or the earlier part of a long conversation, when a reply needs it."

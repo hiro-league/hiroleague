@@ -23,8 +23,9 @@ logger = logging.getLogger(__name__)
 # "plan" (Phase 7a Part B): a command-line AI tool signed in with the owner's own plan (Claude Code,
 # Codex). Its models come from the tool itself (services/plans/models.py), never catalog rows.
 Hosting = Literal["cloud", "local", "plan"]
-# What a provider gives: AI models, or a web search (Hiro Harness, "The web"), which has a key and no models
-Serves = Literal["models", "web_search"]
+# What a provider gives: AI models, or something with a key and no models: a web search (Hiro Harness, "The web"), a
+# place for the AI traces (LangSmith)
+Serves = Literal["models", "web_search", "ai_traces"]
 ModelKind = Literal["chat", "tts", "stt", "embedding", "image_gen", "rerank", "decision"]
 # Single source of truth for valid kinds — derived from the Literal so adding a new kind
 # (e.g. "rerank") only requires editing ModelKind. Validators and Tool allowlists use this.
@@ -72,6 +73,14 @@ class PricingBlock(BaseModel):
     input_per_1m_tokens: float | None = None
     output_per_1m_tokens: float | None = None
     cached_input_per_1m_tokens: float | None = None
+    cache_write_5m_per_1m_tokens: float | None = Field(
+        default=None,
+        description="USD per 1M input tokens the provider is asked to keep for 5 minutes (Claude); null: the input rate.",
+    )
+    cache_write_1h_per_1m_tokens: float | None = Field(
+        default=None,
+        description="USD per 1M input tokens the provider is asked to keep for an hour (Claude); null: the input rate.",
+    )
     audio_input_per_1m_tokens: float | None = Field(
         default=None,
         description=(
@@ -133,6 +142,9 @@ class Provider(BaseModel):
     default_base_url: str | None = None
     # Phase 3c: editorial defaults per model kind for onboarding (kind -> canonical id).
     recommended_models: dict[str, str] | None = None
+    # A chat model better than Hiro's chat's for one of Hiro's background jobs (job id of ``jobs.JOB_PRESETS`` ->
+    # canonical id): onboarding makes the job's profile on it when this provider is set up.
+    recommended_job_models: dict[str, str] = Field(default_factory=dict)
     # Curated preset voices for this vendor's integrated TTS APIs (same list for all catalog TTS models).
     tts_voices: list[TtsVoicePreset] = Field(default_factory=list)
     # Editorial free-tier / trial notes surfaced in admin provider tables.
@@ -273,6 +285,12 @@ class CatalogDocument(BaseModel):
                     )
         models_by_id = {m.id: m for m in self.models}
         for prov in self.providers:
+            for job, mid in prov.recommended_job_models.items():
+                spec = models_by_id.get(mid)
+                if spec is None or spec.provider_id != prov.id or not spec.supports_kind("chat"):
+                    raise ValueError(
+                        f"provider {prov.id!r} recommended_job_models[{job!r}] = {mid!r} is not a chat model of its own"
+                    )
             if not prov.recommended_models:
                 continue
             for kind, mid in prov.recommended_models.items():
@@ -476,8 +494,12 @@ class ModelCatalog:
         input_tokens: int = 0,
         output_tokens: int = 0,
         cached_input_tokens: int = 0,
+        cache_write_5m_tokens: int = 0,
+        cache_write_1h_tokens: int = 0,
     ) -> CostEstimate:
-        """Estimate token cost using this catalog's PricingBlock."""
+        """Estimate token cost using this catalog's PricingBlock. ``input_tokens`` is the whole input: the tokens read
+        from what the provider kept (cached) and those it was asked to keep (written) are part of it, each at its own
+        rate; a kind with no rate of its own costs the input rate."""
         spec = self.get_model(model_id)
         if spec is None:
             return CostEstimate(
@@ -498,7 +520,9 @@ class ModelCatalog:
         input_n = max(0, int(input_tokens))
         output_n = max(0, int(output_tokens))
         cached_n = min(max(0, int(cached_input_tokens)), input_n)
-        uncached_input_n = input_n - cached_n
+        wrote_5m_n = min(max(0, int(cache_write_5m_tokens)), input_n - cached_n)
+        wrote_1h_n = min(max(0, int(cache_write_1h_tokens)), input_n - cached_n - wrote_5m_n)
+        plain_input_n = input_n - cached_n - wrote_5m_n - wrote_1h_n
 
         total = 0.0
         if input_n > 0:
@@ -510,12 +534,13 @@ class ModelCatalog:
                     pricing_available=False,
                     reason="input_pricing_missing",
                 )
-            cached_rate = pricing.cached_input_per_1m_tokens
-            total += uncached_input_n * input_rate / 1_000_000
-            effective_cached_rate = (
-                cached_rate if cached_rate is not None else input_rate
-            )
-            total += cached_n * effective_cached_rate / 1_000_000
+            for tokens, rate in (
+                (plain_input_n, input_rate),
+                (cached_n, pricing.cached_input_per_1m_tokens),
+                (wrote_5m_n, pricing.cache_write_5m_per_1m_tokens),
+                (wrote_1h_n, pricing.cache_write_1h_per_1m_tokens),
+            ):
+                total += tokens * (rate if rate is not None else input_rate) / 1_000_000
         if output_n > 0:
             output_rate = pricing.output_per_1m_tokens
             if output_rate is None:
@@ -644,17 +669,9 @@ class ModelCatalog:
         generated_audio_seconds: float = 0.0,
         output_audio_tokens: int = 0,
     ) -> CostEstimate:
-        """Estimate Gemini speech cost from its text and audio tokens (Gemini is the one voice provider; the
-        character and seconds counts are still taken, as the ledger's rows carry them)."""
+        """What a clip cost: a model priced by the letter by its letters, any other by its text and audio tokens (the
+        seconds are still taken, as the ledger's rows carry them)."""
         normalized_provider = _normalize_tts_provider_id(provider_id)
-        if normalized_provider != "google":  # Gemini is the one voice provider
-            return CostEstimate(
-                currency="USD",
-                estimated_total=0.0,
-                pricing_available=False,
-                reason="unsupported_tts_provider",
-            )
-
         canonical_model_id = _canonical_model_id(normalized_provider, model_id)
         spec = self.get_model(canonical_model_id)
         if spec is None:
@@ -679,6 +696,10 @@ class ModelCatalog:
                 pricing_available=False,
                 reason="pricing_missing",
             )
+
+        if pricing.per_character is not None:
+            total = max(0, int(input_characters)) * pricing.per_character
+            return CostEstimate(currency="USD", estimated_total=total, pricing_available=True)
 
         text_tokens = max(0, int(input_text_tokens))
         audio_tokens = max(0, int(output_audio_tokens))

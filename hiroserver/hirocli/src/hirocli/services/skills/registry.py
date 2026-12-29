@@ -27,7 +27,7 @@ Each part of a skill, and when Hiro sees it:
 - its keep line: never. Memory extraction reads it, to file what the person says under the skill it fits
   (``services/memory/extraction.py``).
 
-**A skill can be switched off** (``chat.skills_off``, Settings → Agent), for everyone: it is then out of Hiro's sight
+**A skill can be switched off** (``chat.skills_off``, Settings → Skills and tools), for everyone: it is then out of Hiro's sight
 everywhere until it is on again, and a use going on stops at once (``uses.py``). What is for Hiro reads
 :func:`for_hiro`; the owner's pages read :func:`load`.
 

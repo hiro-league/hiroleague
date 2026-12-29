@@ -10,6 +10,7 @@ import {
 } from '$lib/api/knowledge';
 import { clearWorkspaceGroup, deleteWorkspaceMemories, listWorkspaceMemories } from '$lib/api/memory';
 import { getPreferences } from '$lib/api/preferences';
+import { isFeatureActive } from '$lib/shell/features';
 import { connectKnowledgeGraphEvents } from '$lib/features/knowledge/shared/knowledge-events';
 
 /**
@@ -26,8 +27,9 @@ export const adminMemorySource: MemorySource = {
   listMemories: (groupId) => listWorkspaceMemories(groupId),
   deleteMemories: async (ids) => (await deleteWorkspaceMemories(ids)).deleted_count,
   clearGroup: async (groupId) => (await clearWorkspaceGroup(groupId)).deleted_count,
+  // None while the ledger hides having several: the table then has no Character filter or column
   characters: async (): Promise<NamedItem[]> =>
-    (await listCharacters()).map((c) => ({ id: c.id, name: c.name, photo: c.photo_data_url ?? null })),
+    !isFeatureActive('characters') ? [] : (await listCharacters()).map((c) => ({ id: c.id, name: c.name, photo: c.photo_data_url ?? null })),
   channels: async (): Promise<NamedItem[]> =>
     (await listChatChannels()).map((ch) => ({
       id: String(ch.id),

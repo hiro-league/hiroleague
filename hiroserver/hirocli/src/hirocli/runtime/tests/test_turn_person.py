@@ -173,14 +173,16 @@ def test_a_replys_message_comes_in_the_agreed_order_with_its_manners(house: Path
     _using(house, conversation_id, "about_you")
     shown = _shown(house, user_id, conversation_id)
     marks = ["## Objective", "## Replying", "Now (the house's time): Sunday, December 6, 2026, 9:40 PM.",
-             "- **Michel leads:**", "## Manners", "## Using what you are given", "## Last User Message",
+             "- **Michel leads:**", "- **An emoji on Michel's message:**", "- **A skill in use carries on:**", "## Manners",
+             "## Using what you are given", "## Output format", "## Last User Message",
              "## Knowledge retrieved", "## Memories retrieved", "## About Michel", "## Recent events", "| Event |",
              "## Skills"]
     places = [shown.index(mark) for mark in marks]
     assert places == sorted(places) and shown.startswith("## Objective\n\nYou are Michel's companion and friend, ")
     assert ("## Replying\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM. You last talked 5 minutes "
             "ago.\n\n- **Michel leads:** when Michel asks something or chooses what to talk about, that is what "
-            "matters to Michel now: reply to it.\n- **A skill in use carries on:** About you is in use") in shown
+            "matters to Michel now: reply to it.\n- **An emoji on Michel's message:** you can put one there") in shown
+    assert "\n- **A skill in use carries on:** About you is in use" in shown
     assert "## Last User Message\n\nhello\n\n## Knowledge retrieved\n\n(none for this message)" in shown
     assert (
         "## Manners\n\n"
@@ -324,7 +326,7 @@ def test_a_reply_on_an_owners_own_instructions_reads_the_time_at_their_end(house
     shown = _shown(house, user_id, conversation_id, prefs=prefs)
     # It holds no place for the manners: they come at its end, then the time
     assert shown.startswith("Be brief with Michel.\n\nBe polite to Michel.\n\nNow (the house's time): Sunday, December 6, 2026, 9:40 PM.\n\n"
-                            "## Last User Message")
+                            "## Output format\n\nAnswer with this form only:")
 
 
 def test_the_manners_take_the_place_a_prompt_holds_for_them_or_its_end() -> None:

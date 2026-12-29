@@ -22,7 +22,7 @@ const row: AiProfileRow = {
   max_tokens: 1024,
   num_ctx: null,
   instructions: '',
-  budget: { max_cost_day: 1, max_per_hour: null, at_once: 2 },
+  budget: { max_cost_day: 1, max_per_hour: null, at_once: 2, warn_near_limit: true },
   budget_hint: '$1.00 a day',
   today: { asks: 41, cost: 0.34, this_hour: 4 },
   fallback: 'camera-on-codex',
@@ -48,6 +48,7 @@ describe('profile mapping', () => {
       max_cost_day: 1,
       max_per_hour: null,
       at_once: 2,
+      warn_near_limit: true,
       fallback: 'camera-on-codex',
       preset: null
     });
@@ -62,7 +63,7 @@ describe('profile mapping', () => {
   });
 
   it('turns an empty hourly limit into none, keeps the daily limit and trims instructions', () => {
-    const profile = { ...profileFromRow(row), instructions: '  ', budget: { costPerDay: 2, perHour: 0, atOnce: 0 } };
+    const profile = { ...profileFromRow(row), instructions: '  ', budget: { costPerDay: 2, perHour: 0, atOnce: 0, warnNearLimit: false } };
     expect(profileToPrefs(profile)).toMatchObject({ instructions: '', max_cost_day: 2, max_per_hour: null, at_once: 1 });
   });
 

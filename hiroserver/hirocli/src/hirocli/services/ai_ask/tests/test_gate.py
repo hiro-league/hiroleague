@@ -12,12 +12,13 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
-from langchain_core.outputs import ChatGeneration, ChatResult
+from langchain_core.outputs import ChatGeneration, ChatResult, LLMResult
 
 from hirocli.domain.preferences import WorkspacePreferences
 from hirocli.services.ai_ask import gate, usage
@@ -32,6 +33,7 @@ from hirocli.services.ai_ask.gate import (
 from hirocli.services.ai_usage.store import read_rows
 
 MAIN = Payer("memory", "ai", "main", "Main")
+TOKEN_COST = gate.token_cost  # the real one: the other tests' calls cost $0.25
 
 
 class _Chat(BaseChatModel):
@@ -73,7 +75,7 @@ def _rows(ws: Path) -> list[dict[str, Any]]:
 @pytest.fixture(autouse=True)
 def _priced(monkeypatch: pytest.MonkeyPatch) -> None:
     # The catalog's prices aren't what's tested: a token-priced call costs $0.25 here.
-    monkeypatch.setattr(gate, "token_cost", lambda model_id, tokens_in, tokens_out, cached=0: 0.25)
+    monkeypatch.setattr(gate, "token_cost", lambda model_id, tokens_in, tokens_out, cached=0, **_wrote: 0.25)
     monkeypatch.setattr(gate, "rerank_cost", lambda model_id, processed: 0.01)
     gate._REFUSING.clear()
 
@@ -92,6 +94,22 @@ def test_a_call_is_counted_under_its_profile_and_the_spender_of_its_context(tmp_
         "openai", "gpt-test", 100, 20, 1,
     )
     assert row["cost"] == pytest.approx(0.25)
+
+
+def test_a_claude_call_costs_what_it_read_and_kept_at_their_own_prices(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(gate, "token_cost", TOKEN_COST)
+    reply = AIMessage(content="ok", usage_metadata={
+        "input_tokens": 10_000, "output_tokens": 100, "total_tokens": 10_100,
+        "input_token_details": {"cache_read": 6_000, "cache_creation": 0, "ephemeral_5m_input_tokens": 2_000,
+                                "ephemeral_1h_input_tokens": 1_000}})
+    callback = GateCallback(tmp_path, MAIN, "anthropic:claude-sonnet-5-6")
+    run_id = uuid4()
+    callback.on_chat_model_start({}, [], run_id=run_id)
+    callback.on_llm_end(LLMResult(generations=[[ChatGeneration(message=reply)]]), run_id=run_id)
+    (row,) = _rows(tmp_path)
+    # $2 plain, $0.10 read, $2.50 kept 5 minutes, $4 kept an hour, $10 written, a million
+    assert row["cost"] == pytest.approx((1_000 * 2 + 6_000 * 0.10 + 2_000 * 2.50 + 1_000 * 4 + 100 * 10) / 1_000_000)
+    assert (row["tokens_in"], row["tokens_out"]) == (10_000, 100)
 
 
 def test_without_a_spender_the_call_is_hiros_for_the_models_own_use(tmp_path: Path) -> None:
@@ -241,7 +259,8 @@ def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(
     from hirocli.services.stt.service import STTService
 
     _live(monkeypatch, {})
-    stt = STTService([_gemini_stt()], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
+    stt = STTService([_gemini_stt()], workspace_path=tmp_path, catalog_providers={"gemini": "google"},
+                     payer=Payer("voice_notes", "listen", "listen", "Transcription"))
     with spending(person_id="cp-mom"):
         assert asyncio.run(stt.transcribe("aGVsbG8=", audio_seconds=2.0)).text == "hello"
     (row,) = _rows(tmp_path)
@@ -251,17 +270,19 @@ def test_a_voice_note_is_counted_as_a_transcription_under_the_catalogs_provider(
     assert (row["tokens_in"], row["tokens_out"], row["profile_id"]) == (50, 5, "listen")
 
 
-def test_a_voice_note_past_speech_to_texts_daily_limit_is_refused_before_the_provider(tmp_path: Path, monkeypatch) -> None:
-    from hirocli.services.stt.service import LISTEN_PAYER, STTService
+def test_a_voice_note_past_its_profiles_daily_limit_is_refused_before_the_provider(tmp_path: Path, monkeypatch) -> None:
+    from hirocli.services.stt.service import STTService
 
-    _live(monkeypatch, {"llm": {"stt_max_cost_day": 0.4}})
+    _live(monkeypatch, {"listen": {"profiles": {"listen": {
+        "label": "Voice notes", "model": "google:gemini-stt-test", "max_cost_day": 0.4}}}})
+    payer = Payer("voice_notes", "listen", "listen", "Voice notes")
     provider = _gemini_stt()
-    stt = STTService([provider], workspace_path=tmp_path, catalog_providers={"gemini": "google"})
+    stt = STTService([provider], workspace_path=tmp_path, catalog_providers={"gemini": "google"}, payer=payer)
     for _ in range(2):  # $0.50 today, past its $0.40
-        gate.record(tmp_path, LISTEN_PAYER, kind="transcription", model_id="google:gemini-stt-test", cost=0.25)
+        gate.record(tmp_path, payer, kind="transcription", model_id="google:gemini-stt-test", cost=0.25)
     with pytest.raises(GateLimitReached) as raised:
         asyncio.run(stt.transcribe("aGVsbG8="))
-    assert raised.value.why == "Speech to text: its $0.4 for today is used (again after midnight)"
+    assert raised.value.why == "Voice notes: its $0.4 for today is used (again after midnight)"
     assert provider.calls == 0
 
 

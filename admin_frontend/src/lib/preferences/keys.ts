@@ -2,10 +2,10 @@ export const PREF_KEYS = {
   sidebarCollapsed: 'hiro.admin.sidebar.collapsed',
   serverActiveTab: 'hiro.admin.server.activeTab',
   chatChannelsActiveTab: 'hiro.admin.chatChannels.activeTab',
-  /** "Ask for voice reply" checkbox on Messages tab (local UX preference). */
-  chatChannelsVoiceReply: 'hiro.admin.chatChannels.voiceReply',
   /** Show agent token/cost stats on Messages bubbles (default on). */
   chatChannelsShowAgentTelemetry: 'hiro.admin.chatChannels.showAgentTelemetry',
+  /** Show what Hiro felt and did on Messages bubbles (default on). */
+  chatChannelsShowFeelings: 'hiro.admin.chatChannels.showFeelings',
   /** Show agent tool stack on Messages bubbles (default on). */
   chatChannelsShowAgentTools: 'hiro.admin.chatChannels.showAgentTools',
   /** "Use knowledge" per-message toggle on Messages tab (default on). */
@@ -73,12 +73,15 @@ export type ChatOverlayMode = 'full' | 'partial';
 // Merged the former 'active-providers' tab into 'providers' — one providers list shows both
 // catalog + configured state, so the separate active tab no longer exists.
 // Phase 7a mock-up: 'profiles' (AI profiles) and 'uses' (extension uses → profile).
-// 'profiles' | 'voices' | 'embedders' | 'rerankers' | 'decisions' | 'uses' are the sub-tabs of the Profiles tab.
+// 'profiles' | 'voices' | 'transcription' | 'embedders' | 'rerankers' | 'decisions' | 'uses' are the sub-tabs of the Profiles tab.
 export type CatalogTabPreference =
   | 'providers'
+  | 'providers-local'
+  | 'providers-plan'
   | 'models'
   | 'profiles'
   | 'voices'
+  | 'transcription'
   | 'embedders'
   | 'rerankers'
   | 'decisions'
@@ -89,4 +92,4 @@ export type KnowledgeTabPreference = 'ingest' | 'browse' | 'ask';
 export type MemoriesTabPreference = 'memories' | 'graph' | 'about' | 'short-term' | 'skills';
 export type GraphPanelSidePreference = 'auto' | 'left' | 'right';
 export type LogsPrimaryTabPreference = 'logs' | 'stories' | 'runs' | 'usage';
-export type PreferencesTabPreference = 'models' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';
+export type PreferencesTabPreference = 'models' | 'hiro' | 'knowledge' | 'graph-engine' | 'agent' | 'skills-tools' | 'features';

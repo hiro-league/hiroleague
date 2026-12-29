@@ -105,6 +105,7 @@
             "message.transcribed",
             "message.voiced",
             "message.content_added",
+            "message.emojis",
             "resource.changed"
           ]
         },

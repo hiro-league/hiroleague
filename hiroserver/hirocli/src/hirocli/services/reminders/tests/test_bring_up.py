@@ -19,6 +19,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import sqlite3
+import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -382,6 +384,43 @@ def test_a_look_and_a_check_in_at_one_moment_send_one_message(ws: Path, looks: l
     assert after.next_look == utc_iso(store.next_moment(utc_now()))
     asyncio.run(keeper.look(r.user_id, now=store.next_moment(utc_now())))
     assert looks == [r.id]  # it comes back, and knows the question went out
+
+
+def _meanwhile(monkeypatch: pytest.MonkeyPatch, step: str, other: Callable[[], object]) -> threading.Thread:
+    """At the store's first ``step``, ``other`` writes from another thread, given time to finish if nothing holds it."""
+    real, thread = getattr(store, step), threading.Thread(target=other)
+
+    def stepped(*args: Any) -> Any:
+        found = real(*args)
+        if thread.ident is None:
+            thread.start()
+            thread.join(1)
+        return found
+
+    monkeypatch.setattr(store, step, stepped)
+    return thread
+
+
+def test_a_look_planned_while_a_sending_is_recorded_never_writes_over_it(
+        ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fix: the plan had read the check-in as still on its way, so the look came a day late."""
+    at = utc_now().replace(microsecond=0)
+    r, _ = _with_check_in(ws, ahead=timedelta(), next_look=utc_iso(at))
+    sending = _meanwhile(monkeypatch, "_looks_in", lambda: store.record_sending(ws, r.id, "sent", at))
+    store.plan_look(ws, r.user_id)
+    sending.join()
+    after = store.get(ws, r.id)
+    assert after is not None and _look_wake(ws) == parse_iso8601_utc(after.next_look) < at + timedelta(days=1)
+
+
+def test_a_persons_change_made_while_a_look_is_kept_stays(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    r = _add(ws, follow_up=True, next_look=utc_iso(utc_now()))
+    theirs = ReminderFields(title="Dentist", prompt="Dentist, moved to Sunday.")
+    change = _meanwhile(monkeypatch, "_to_row", lambda: store.change(ws, r.id, theirs, by_whom="owner"))
+    store.apply_look(ws, r, "changed", fields=ReminderFields(title="Dentist", prompt="Dentist, says the agent."))
+    change.join()
+    after = store.get(ws, r.id)
+    assert after is not None and after.prompt == theirs.prompt
 
 
 def test_a_check_in_the_gate_holds_isnt_planned_again_and_the_look_comes_back_after(ws: Path, looks: list[int]) -> None:

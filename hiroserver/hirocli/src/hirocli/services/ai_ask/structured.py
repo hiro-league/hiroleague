@@ -40,7 +40,7 @@ def job_model(workspace_path: Path, job: str, schema: type[BaseModel], *, what: 
     the loop), its id, and the words that give the model the answer's form when its mode can't (``""`` otherwise).
     ``what`` names the job in the gate's lines ("the reminder agent"). NoJobModel when the job can't run now."""
     from ...domain.credential_store import CredentialStore
-    from ...domain.model_factory import structured_output_method, with_structured_output_compat
+    from ...domain.model_factory import structured_output_method
     from ...domain.preferences import resolve_job_model
     from ...domain.workspace import workspace_id_for_path
     from ...runtime.preferences_runtime import preferences_runtime_for
@@ -72,7 +72,20 @@ def job_model(workspace_path: Path, job: str, schema: type[BaseModel], *, what: 
     if any(structured_output_method(t.model) == "json_mode" for t in tries):
         form = f"\n\n{form_of(schema)}"
     model = backups.WithBackups(tries, limited=backups.limits_of(workspace_path, job), what=what)
-    return model.map(lambda m: with_structured_output_compat(m, schema, include_raw=True)), resolved.model_id, form
+    return in_form(model, schema), resolved.model_id, form
+
+
+def in_form(model: Any, schema: Any) -> Any:
+    """``model`` asked for an answer in ``schema``'s form, its raw message kept beside it (``include_raw``); a model
+    with backups asks each of them the way its provider needs. The provider quirks (DeepSeek thinking mode, Claude's
+    forced tool choice) are ``with_structured_output_compat``'s."""
+    from ...domain.model_factory import with_structured_output_compat
+    from . import backups
+
+    def asked(m: Any) -> Any:
+        return with_structured_output_compat(m, schema, include_raw=True)
+
+    return model.map(asked) if isinstance(model, backups.WithBackups) else asked(model)
 
 
 def form_of(schema: type[BaseModel]) -> str:
@@ -106,4 +119,4 @@ def parsed(result: Any, schema: type[Answer]) -> Answer:
     return schema.model_validate(answer)
 
 
-__all__ = ["CANT_BUILD", "LIMIT", "NO_AI", "NO_PROFILE", "NoJobModel", "fields_form", "form_of", "job_model", "parsed"]
+__all__ = ["CANT_BUILD", "LIMIT", "NO_AI", "NO_PROFILE", "NoJobModel", "fields_form", "form_of", "in_form", "job_model", "parsed"]

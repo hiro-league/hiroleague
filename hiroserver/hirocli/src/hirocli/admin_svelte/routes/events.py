@@ -29,7 +29,9 @@ async def stream_status_events(
                     yield f"event: status\ndata: {payload}\n\n"
                     last_payload = payload
                 else:
-                    yield ": heartbeat\n\n"
+                    # An event, not a comment: the page can't see a comment, so it couldn't tell a quiet stream
+                    # from a dead one (live/status.svelte.ts opens a new one after a silence).
+                    yield "event: ping\ndata: {}\n\n"
                 await asyncio.sleep(STATUS_STREAM_INTERVAL_SECONDS)
         except asyncio.CancelledError:
             # Browser tab closes and server shutdown both cancel SSE streams.

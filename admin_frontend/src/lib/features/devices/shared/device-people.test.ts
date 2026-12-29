@@ -10,12 +10,14 @@ const person = (person_id: string, role_ids: string[]): Person => ({
   whatsapp: '',
   whatsapp_reminders: true,
   hiro_writes_first: false,
+  replies_with: '',
   role_id: role_ids[0],
   role_ids,
   sign_in: null,
   has_sign_in: false,
   created_at: '',
-  updated_at: ''
+  updated_at: '',
+  photo: ''
 });
 
 const device = (device_id: string, person_id: string): DeviceRow => ({

@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { PREFERENCES_FIELD_SCHEMA } from '$lib/api/preferences-field-schema';
-import { MODELS_MANIFEST } from '$lib/features/preferences/sections/models-manifest';
-import { AGENT_MANIFEST } from '$lib/features/preferences/sections/agent-manifest';
-import { GRAPH_ENGINE_MANIFEST } from '$lib/features/preferences/sections/graph-engine/graph-engine-manifest';
-import { KNOWLEDGE_MANIFEST } from '$lib/features/preferences/sections/knowledge/knowledge-manifest';
 import type {
   PrefFieldSpec,
   PrefTabManifest
@@ -14,6 +10,7 @@ import {
   type PrefSelectOption
 } from './preferences-field-options';
 import { preferenceFieldMeta, type PreferencePath } from './preferences-schema';
+import { PREFERENCE_TAB_REGISTRY } from './preferences-tabs';
 
 // `PrefSelectField` already runs `assertPrefSelectOptionsMatchEnum` at RENDER time, but only for the
 // fields on the mounted tab — a stale label map on a tab nobody opened in the test run slips through.
@@ -22,12 +19,9 @@ import { preferenceFieldMeta, type PreferencePath } from './preferences-schema';
 // Computed / cross-field option builders (function-valued `options`) are skipped — they depend on live
 // draft state and are covered by the render-time assertion.
 
-const MANIFESTS: Record<string, PrefTabManifest> = {
-  models: MODELS_MANIFEST,
-  agent: AGENT_MANIFEST,
-  'graph-engine': GRAPH_ENGINE_MANIFEST,
-  knowledge: KNOWLEDGE_MANIFEST
-};
+const MANIFESTS: Record<string, PrefTabManifest> = Object.fromEntries(
+  PREFERENCE_TAB_REGISTRY.map((tab) => [tab.id, tab.manifest])
+);
 
 // Only the static (non-function) option shapes — function-valued options are filtered out at collect
 // time, so the stored type excludes them and `normalizePrefSelectOptions` accepts it directly.

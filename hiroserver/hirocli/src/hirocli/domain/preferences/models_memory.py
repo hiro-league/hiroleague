@@ -58,14 +58,17 @@ class MemoryExtractionPreferences(BaseModel):
     # coreference context. The batching controller reads these fresh every turn, so changing them
     # mid-conversation is safe — the ingest watermark stores a position, not N. (P1: fields only;
     # the controller that consumes them lands in P2.)
+    # 8: groups of 3, 5 and 8 turns of one real chat answered the same 18 questions from memory, and 8 cost
+    # about 40% less per turn than 3.
     window_turns: int = Field(
-        default=3,
+        default=8,
         ge=1,
         le=50,
         title="Turns per memory batch",
         description=(
-            "Conversation turns (user+agent exchanges) accumulated into one memory episode before "
-            "extraction. 1 = ingest every turn; higher batches more turns into a richer episode."
+            "How many turns (a person's message and Hiro's reply) one memory save waits for and reads. It also "
+            "sees about 24 turns before them, only to know who or what they refer to. 1 = save after every "
+            "turn."
         ),
     )
     # Guard so a batched episode never trips Graphiti's internal chunker (episode == chunk ==
@@ -235,7 +238,7 @@ class PersonMemoryPreferences(BaseModel):
     prompt: str = Field(default=DEFAULT_PERSON_MEMORY_PROMPT, title="Memory extraction prompt")
     # Its own pace, beside the long-term write's ``memory.extraction.window_turns``: each is tuned apart
     extraction_turns: int = Field(
-        default=3,
+        default=8,
         ge=1,
         le=50,
         title="Turns per memory extraction",

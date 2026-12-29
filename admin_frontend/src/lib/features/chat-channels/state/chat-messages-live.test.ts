@@ -4,12 +4,15 @@ import { AWAITING_CARD_K, BACKOFF_STEPS_MS, POLL_INTERVAL_MS, WATCH_BREAK_MS } f
 import {
   agentVoiceGeneratingId,
   answeredBy,
+  answeredByEmoji,
   answersOneOf,
   awaitingCardPks,
+  beingTranscribed,
   messageHasAudio,
   messageHasText,
   optimisticIsSuperseded,
   pollIntervalForStreak,
+  tryingAgain,
   voicesStillPending,
   watchBroke
 } from './chat-messages-live';
@@ -45,6 +48,18 @@ describe('pollIntervalForStreak', () => {
 
   it('clamps to the last step beyond the configured streak length', () => {
     expect(pollIntervalForStreak(99)).toBe(BACKOFF_STEPS_MS[BACKOFF_STEPS_MS.length - 1]);
+  });
+});
+
+describe('tryingAgain', () => {
+  const at = (id: string, step: string | null) => message({ id, metadata: { agent: { current_step: step } } });
+
+  it('is true only while the awaited message is being tried again', () => {
+    const messages = [at('old', 'trying_again'), at('ask', 'thinking')];
+    expect(tryingAgain(messages, 'ask')).toBe(false);
+    expect(tryingAgain(messages, null)).toBe(false);
+    expect(tryingAgain([...messages, at('now', 'trying_again')], 'now')).toBe(true);
+    expect(tryingAgain([message({ id: 'now' })], 'now')).toBe(false);
   });
 });
 
@@ -142,6 +157,12 @@ describe('agentVoiceGeneratingId', () => {
   it('skips a reply that has its voice', () => {
     expect(agentVoiceGeneratingId([reply('r', 'ask', [textContent, audioContent])], new Set(['ask']))).toBeNull();
   });
+
+  it('shows no voice being made for a reply that goes with none', () => {
+    const row = (speaks: boolean) => [{ ...reply('r', 'ask', [textContent]), metadata: { in_reply_to: 'ask', agent: { speaks } } }];
+    expect(agentVoiceGeneratingId(row(false), new Set(['ask']))).toBeNull();
+    expect(agentVoiceGeneratingId(row(true), new Set(['ask']))).toBe('r');
+  });
 });
 
 describe('optimisticIsSuperseded', () => {
@@ -159,5 +180,60 @@ describe('optimisticIsSuperseded', () => {
   it('is false for a positive-pk (already persisted) candidate', () => {
     const persisted = message({ id: 'echo', message_pk: 5 });
     expect(optimisticIsSuperseded([persisted], message({ id: 'echo', message_pk: 6 }))).toBe(false);
+  });
+});
+
+describe('beingTranscribed', () => {
+  const voice = (agent?: Record<string, unknown>, content: ChatHistoryMessage['content'] = [audioContent]) =>
+    message({ id: 'v', content, metadata: agent && { agent } });
+
+  it('is true from the send until its words come', () => {
+    expect(beingTranscribed(voice(), 'v')).toBe(true);
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'received' }), 'v')).toBe(true);
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'transcribed' }, [textContent, audioContent]), 'v')).toBe(false);
+  });
+
+  it('follows one that came by another channel, once the core works on it', () => {
+    expect(beingTranscribed(voice(), null)).toBe(false);
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'received' }), null)).toBe(true);
+  });
+
+  it('stops when it could not be written down', () => {
+    expect(beingTranscribed(voice({ status: 'processing', current_step: 'error' }), 'v')).toBe(false);
+    expect(beingTranscribed(voice({ status: 'failed', current_step: null }), 'v')).toBe(false);
+  });
+
+  it('is never for a typed message, nor one of Hiro\'s', () => {
+    expect(beingTranscribed(message({ id: 'v' }), 'v')).toBe(false);
+    expect(beingTranscribed(message({ id: 'v', sender_type: 'agent', content: [audioContent] }), 'v')).toBe(false);
+  });
+});
+
+describe('agentVoiceGeneratingId when the voice never comes', () => {
+  it('stops once the turn is over', () => {
+    const reply = (status: string) =>
+      message({ id: 'r', sender_type: 'agent', content: [textContent], metadata: { in_reply_to: 'ask', agent: { status } } });
+    expect(agentVoiceGeneratingId([reply('processing')], new Set(['ask']))).toBe('r');
+    expect(agentVoiceGeneratingId([reply('completed')], new Set(['ask']))).toBe(null);
+    expect(agentVoiceGeneratingId([reply('failed')], new Set(['ask']))).toBe(null);
+  });
+});
+
+describe('answeredByEmoji', () => {
+  const asked = (status: string, emojis?: { person?: string; hiro?: string }) =>
+    message({ id: 'ask', metadata: { agent: { status }, emojis } });
+
+  it('ends the wait once the turn is over with an emoji alone', () => {
+    expect(answeredByEmoji(asked('completed', { hiro: '😂' }), 'ask')).toBe(true);
+  });
+
+  it('waits on while the reply is still being written after the emoji', () => {
+    expect(answeredByEmoji(asked('processing', { hiro: '😂' }), 'ask')).toBe(false);
+  });
+
+  it("is neither the person's own emoji nor another message's", () => {
+    expect(answeredByEmoji(asked('completed', { person: '👍' }), 'ask')).toBe(false);
+    expect(answeredByEmoji(asked('completed', { hiro: '😂' }), 'other')).toBe(false);
+    expect(answeredByEmoji(asked('completed', { hiro: '😂' }), null)).toBe(false);
   });
 });

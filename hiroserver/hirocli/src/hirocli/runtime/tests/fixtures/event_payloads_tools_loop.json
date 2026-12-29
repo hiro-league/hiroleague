@@ -77,7 +77,10 @@
       "written": true,
       "user_text": "use the echo tool",
       "request_voice_reply": false,
-      "knowledge_sources": []
+      "voice_alone": false,
+      "knowledge_sources": [],
+      "emoji": "",
+      "quote": ""
     }
   },
   {

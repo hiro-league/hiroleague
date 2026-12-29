@@ -10,6 +10,7 @@
     value = $bindable(''),
     defaultValue,
     onInput,
+    readOnly = false,
     minHeightClass = 'min-h-[18rem]'
   }: {
     editorLabel: string;
@@ -24,6 +25,8 @@
     defaultValue?: string;
     /** Called after each keystroke so parents can mark the form dirty. */
     onInput?: () => void;
+    /** Only to read and copy: the text can't be changed. */
+    readOnly?: boolean;
     /** Min-height utility for the editor + preview panes (taller inside the prompt dialog). */
     minHeightClass?: string;
   } = $props();
@@ -58,10 +61,12 @@
     </div>
     <span class="font-sans text-[0.9375rem] font-semibold text-foreground">{previewLabel}</span>
   </div>
-  <div class="grid gap-4 lg:grid-cols-2 lg:items-start">
+  <!-- Side by side the two boxes stretch to the taller one, and the text's box grows with its text: it was left
+       shorter than its preview, with a scroll of its own -->
+  <div class="grid gap-4 lg:grid-cols-2">
     <textarea
       class={cn(
-        'w-full resize-y rounded-lg border-2 border-input',
+        'w-full resize-y rounded-lg border-2 border-input lg:field-sizing-content lg:resize-none',
         minHeightClass,
         'bg-[color-mix(in_oklab,var(--muted)_45%,var(--background))] px-4 py-3 font-mono text-sm leading-relaxed',
         'text-foreground shadow-[inset_0_1px_2px_rgb(0_0_0_/_0.06)] outline-none transition-[border-color,box-shadow]',
@@ -70,6 +75,7 @@
       )}
       spellcheck="true"
       aria-label={ariaLabel}
+      readonly={readOnly}
       bind:value
       oninput={() => onInput?.()}
     ></textarea>

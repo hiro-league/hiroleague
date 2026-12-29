@@ -71,6 +71,11 @@ export function createMemoriesController(opts: MemoriesControllerOptions) {
 
 	const memorySearchQuery = $derived(tableFilters.filters.mem_q);
 
+	// A choice only between several: with one character, or a source that names none, the table has no Character filter
+	// or column, and a `mem_char` left in the address narrows nothing.
+	const severalCharacters = $derived(characters.length > 1);
+	const characterFilter = $derived(severalCharacters ? tableFilters.filters.mem_char : '');
+
 	const characterMap = $derived.by((): CharacterMap => {
 		const m: CharacterMap = {};
 		for (const c of characters) m[c.id] = c;
@@ -109,7 +114,7 @@ export function createMemoriesController(opts: MemoriesControllerOptions) {
 	const visibleMemoriesRows = $derived.by(() =>
 		sortedMemoriesRows.filter((row) =>
 			memoryRowPassesFilters(row, {
-				characterId: tableFilters.filters.mem_char,
+				characterId: characterFilter,
 				sourceFilter: tableFilters.filters.mem_source,
 				searchQuery: memorySearchQuery,
 				dateFromMs: memoryDateFromMs,
@@ -149,7 +154,7 @@ export function createMemoriesController(opts: MemoriesControllerOptions) {
 	// True when a ROW-LEVEL filter is narrowing the view. The group is now the base scope (always
 	// set), NOT a filter — so it's excluded here. Governs whether "Clear memories" is offered.
 	const memoryRowFiltersActive = $derived(
-		tableFilters.filters.mem_char.trim() !== '' ||
+		characterFilter.trim() !== '' ||
 			tableFilters.filters.mem_source.trim() !== '' ||
 			tableFilters.filters.mem_from.trim() !== '' ||
 			tableFilters.filters.mem_to.trim() !== '' ||
@@ -375,6 +380,9 @@ export function createMemoriesController(opts: MemoriesControllerOptions) {
 		},
 		get visibleMemoriesRows() {
 			return visibleMemoriesRows;
+		},
+		get severalCharacters() {
+			return severalCharacters;
 		},
 		get charactersForFilterDropdown() {
 			return charactersForFilterDropdown;

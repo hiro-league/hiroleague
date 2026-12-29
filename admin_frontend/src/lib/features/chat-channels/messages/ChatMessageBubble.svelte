@@ -1,11 +1,12 @@
 <script lang="ts">
   import { fly } from 'svelte/transition';
-  import { BellRing, Volume2 } from '@lucide/svelte';
+  import { BellRing, RotateCcw, Square } from '@lucide/svelte';
   import {
     historyMessageFirstAudio,
     historyMessageText,
     type AgentMessageMetadata,
-    type ChatHistoryMessage
+    type ChatHistoryMessage,
+    type MessageEmojis as Emojis
   } from '$lib/api/chat-channels';
   import ChatMessageAttachmentAudio from '$lib/features/chat-channels/ChatMessageAttachmentAudio.svelte';
   import { formatChatTimestamp } from '$lib/features/chat-channels/chat-datetime';
@@ -15,7 +16,15 @@
   import { byHiro, endings, skillMarks } from '$lib/features/chat-channels/messages/skill-marks';
   import LinkCard from '$lib/features/chat-channels/messages/LinkCard.svelte';
   import { linkCard } from '$lib/features/chat-channels/messages/link-card';
-  import { messageParts } from '$lib/features/chat-channels/messages/message-links';
+  import MessageActions from '$lib/features/chat-channels/messages/MessageActions.svelte';
+  import MessageEmojis from '$lib/features/chat-channels/messages/MessageEmojis.svelte';
+  import MessageInTheMaking from '$lib/features/chat-channels/messages/MessageInTheMaking.svelte';
+  import { pressMessage } from '$lib/features/chat-channels/messages/press-message';
+  import MessageQuote from '$lib/features/chat-channels/messages/MessageQuote.svelte';
+  import { quotedBy } from '$lib/features/chat-channels/messages/message-quote';
+  import MessageText from '$lib/features/chat-channels/messages/MessageText.svelte';
+  import { Button } from '$kit/components/ui/button/index.js';
+  import Avatar from '$kit/ui/avatar.svelte';
   import FeltLines from '$lib/features/chat-channels/messages/FeltLines.svelte';
   import { feltLines } from '$lib/features/chat-channels/messages/felt-lines';
   import {
@@ -41,9 +50,31 @@
     /** Inbound (user) agent metadata indexed by `reply_id`. */
     inboundAgentMetaByReplyId: Map<string, AgentMessageMetadata>;
     selectedChannelId: string | null;
-    agentVoiceGeneratingMessageId: string | null;
+    /** What is still being made of it: its voice, or its words (a voice message being written down). */
+    making?: 'voice' | 'words' | null;
+    /** Shows it again on Hiro's face, or stops it; none for a message with nothing to show. */
+    onreplay?: () => void;
+    replaying?: boolean;
     showAgentTokensUi: boolean;
     showAgentToolsUi: boolean;
+    showFeelingsUi: boolean;
+    /** Who wrote it, for the picture beside the bubble; null: no pictures here. */
+    picture?: { name: string; src: string | null } | null;
+    /** Drawn beside the first of several in a row; the others keep its room, so the bubbles stay in line. */
+    pictureDrawn?: boolean;
+    /** The person's name beside their quote and their emoji. */
+    person: string;
+    emojis: Emojis;
+    /** Reply and React; none in a chat that is only read. */
+    onreply?: () => void;
+    onemoji?: (emoji: string) => void;
+    /** Its actions show without a pointer over it, after a press on a touch screen, which `ontouch` tells. */
+    actionsShown?: boolean;
+    ontouch?: () => void;
+    /** Goes to the message it replies to; none when that one isn't in the conversation shown. */
+    onquote?: () => void;
+    /** Just reached from a reply to it. */
+    found?: boolean;
   };
 
   let {
@@ -51,9 +82,22 @@
     messages,
     inboundAgentMetaByReplyId,
     selectedChannelId,
-    agentVoiceGeneratingMessageId,
+    making = null,
+    onreplay,
+    replaying = false,
     showAgentTokensUi,
-    showAgentToolsUi
+    showAgentToolsUi,
+    showFeelingsUi,
+    picture = null,
+    pictureDrawn = true,
+    person,
+    emojis,
+    onreply,
+    onemoji,
+    actionsShown = false,
+    ontouch,
+    onquote,
+    found = false
   }: Props = $props();
 
   const isUser = $derived(message.sender_type === 'user');
@@ -66,6 +110,8 @@
   const skills = $derived(byHiro(marks));
   const ended = $derived(endings(marks));
   const card = $derived(linkCard(message));
+  const quote = $derived(quotedBy(message));
+  const hasEmojis = $derived(!!(emojis.person || emojis.hiro));
   const audioItem = $derived(historyMessageFirstAudio(message));
   const agentMeta = $derived(resolveAgentMetadata(message, isUser, inboundAgentMetaByReplyId));
   const showAgentMeta = $derived(shouldShowAgentTelemetry(message, agentMeta, isUser, messages));
@@ -80,19 +126,43 @@
   const showTokensUi = $derived(
     showAgentTokensUi && (outputTokens > 0 || inputTokensIncl > 0 || Boolean(costLabel) || Boolean(elapsedLabel))
   );
-  // What Hiro felt and did with it, or why nothing showed: part of the stats, on the same button
-  const felt = $derived(showAgentTokensUi ? feltLines(message) : []);
+  // What Hiro felt and did with it
+  const felt = $derived(showFeelingsUi ? feltLines(message) : []);
+
+  function press(touch: boolean) {
+    if (touch) ontouch?.();
+    onreplay?.();
+  }
 </script>
 
-<div class={cn('flex w-full', isUser ? 'justify-end' : 'justify-start')} in:fly={{ y: 8, duration: 160 }}>
+<div
+  class={cn('group/message flex w-full items-start gap-2', isUser && 'flex-row-reverse', hasEmojis && 'mb-4')}
+  data-message={message.id}
+  in:fly={{ y: 8, duration: 160 }}
+>
+  {#if picture}
+    <!-- Not on a phone: its width goes to the words, and the side and the colour already say who wrote it -->
+    <div class="hidden w-12 shrink-0 sm:block">
+      {#if pictureDrawn}<Avatar name={picture.name} src={picture.src} class="size-12 text-base" />{/if}
+    </div>
+  {/if}
+  <!-- A press on Hiro's message shows it again on its face; the button beside it is the same, for the keyboard. On a
+       touch screen a press also shows any message's actions. -->
   <div
+    {@attach (onreplay || ontouch) && pressMessage(press)}
     class={cn(
-      'grid max-w-full grid-cols-[minmax(0,1fr)] gap-1.5 rounded-2xl px-4 py-2.5 shadow-sm',
+      onreplay && 'cursor-pointer',
+      replaying && 'outline-2 -outline-offset-2 outline-primary',
+      found && 'outline-3 outline-offset-2 outline-warning',
+      'relative grid max-w-[min(85%,36rem)] min-w-0 grid-cols-[minmax(0,1fr)] gap-1.5 rounded-2xl px-4 py-2.5 shadow-sm',
       isUser
         ? 'bg-primary text-primary-foreground'
         : 'border border-border bg-secondary text-secondary-foreground dark:border-border dark:bg-secondary/40 dark:text-foreground dark:ring-1 dark:ring-border/80'
     )}
   >
+    {#if onreply && onemoji}
+      <MessageActions own={emojis.person} {onreply} {onemoji} shown={actionsShown} class={isUser ? 'right-2' : 'left-2'} />
+    {/if}
     {#if started}
       <div class="flex flex-wrap items-center gap-1.5 text-xs text-primary">
         <BellRing class="size-3.5" aria-hidden="true" />
@@ -108,36 +178,16 @@
     {#if showToolsUi}
       <AgentToolStack tools={toolCalls} />
     {/if}
+    {#if quote}
+      <MessageQuote {quote} {person} onpress={onquote} accent={!isUser} />
+    {/if}
     {#if textBody}
-      <div class="flex min-w-0 items-start gap-2">
-        <p class="min-w-0 whitespace-pre-wrap break-words font-sans text-sm">
-          {#each messageParts(textBody) as part, i (i)}{#if part.href}<a
-                href={part.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                class={cn('underline underline-offset-2', !isUser && 'text-primary')}>{part.text}</a
-              >{:else}{part.text}{/if}{/each}
-        </p>
-        {#if !isUser && !audioItem && agentVoiceGeneratingMessageId === message.id}
-          <Volume2
-            size={15}
-            class="mt-0.5 shrink-0 animate-pulse opacity-75 [animation-duration:1800ms]"
-            aria-label="Voice reply is being generated"
-          />
-        {/if}
-      </div>
-    {:else if !audioItem}
-      <p class="whitespace-pre-wrap break-words font-sans text-sm opacity-80">No text body</p>
+      <MessageText text={textBody} markdown={!isUser} linkClass={isUser ? '' : 'text-primary'} />
+    {:else}
+      <p class="font-sans text-sm opacity-80">{audioItem ? 'Voice message' : 'No text body'}</p>
     {/if}
     {#if card}
       <LinkCard {card} />
-    {/if}
-    {#if audioItem && selectedChannelId}
-      <ChatMessageAttachmentAudio
-        channelId={Number(selectedChannelId)}
-        externalMessageId={message.id}
-        audioItem={audioItem}
-      />
     {/if}
     {#if showTokensUi || felt.length || message.created_at}
       <!-- What Hiro felt on one line, the tokens on the next, then the time. A bubble too narrow for what Hiro felt (the
@@ -172,7 +222,34 @@
         {/if}
       </div>
     {/if}
+    <MessageEmojis {emojis} {person} class={isUser ? 'right-3' : 'left-3'} />
   </div>
+  {#if audioItem && selectedChannelId}
+    <ChatMessageAttachmentAudio
+      channelId={Number(selectedChannelId)}
+      externalMessageId={message.id}
+      {audioItem}
+      hiro={!isUser}
+      grows={isUser ? 'left' : 'right'}
+    />
+  {/if}
+  {#if making}<MessageInTheMaking {making} />{/if}
+  {#if onreplay}
+    <!-- Not on a phone, which has no room for it: a press on the message does it -->
+    <Button
+      variant="ghost"
+      size="icon-sm"
+      class={cn(
+        'hidden self-center rounded-full text-muted-foreground sm:inline-flex',
+        !replaying && 'opacity-0 group-hover/message:opacity-100 focus-visible:opacity-100'
+      )}
+      aria-label={replaying ? 'Stop the replay' : "Replay on Hiro's face"}
+      title={replaying ? 'Stop the replay' : "Replay on Hiro's face"}
+      onclick={onreplay}
+    >
+      {#if replaying}<Square size={13} fill="currentColor" />{:else}<RotateCcw size={14} />{/if}
+    </Button>
+  {/if}
 </div>
 {#each ended as line (line)}
   <p class="text-center font-sans text-xs text-muted-foreground">{line}</p>

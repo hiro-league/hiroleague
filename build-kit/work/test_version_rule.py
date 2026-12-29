@@ -139,6 +139,8 @@ def test_the_kits_last_changed_in_the_newest_release_that_touched_them(core: Pat
 def test_a_kit_file_is_one_an_app_is_built_with():
     assert vr.is_kit_file("ui-kit/src/x.ts") and vr.is_kit_file("build-kit/Dockerfile")
     assert not vr.is_kit_file("build-kit/work/deploy.py") and not vr.is_kit_file("build-kit/fresh-install/f.py")
+    # The fix: a change to the check command counted as one to the kits, so a packaged app couldn't deploy without the core
+    assert not vr.is_kit_file("build-kit/check-engine.sh") and vr.is_kit_file("build-kit/backend-check.sh")
     assert not vr.is_kit_file("hiroserver/hirocli/x.py") and not vr.is_kit_file("ui-kitchen/x")
 
 

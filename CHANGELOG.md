@@ -2,6 +2,265 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.60 · build 62 - Mon, Dec 28, 2026, 12:21 AM
+
+### Core
+
+#### Added
+
+- Reply to one message, or put an emoji on it, in Chats and on WhatsApp. Hiro can do the same with yours, and can answer with an emoji alone.
+- Hiro replies with text, voice, both, one of the two at random, or the same as the message it answers. Choose it for everyone in Settings › Hiro, and for one person on the People page or in Chats' options.
+- Voice profiles can use ElevenLabs, v4 Turbo and v4, with the voices of your own ElevenLabs account. Add your ElevenLabs key on the Providers page first.
+- Voice profiles can use VoxCPM2, free on a PC at home, with voices you add from a short clip. Run audio.cpp on that PC and give its address under Local on the Providers page first.
+- A voice profile can name another that speaks when it can't: its limit is reached, its letters have run out or its PC is off.
+- A voice profile's whole prompt can be edited, with places for the style, the feeling and the action.
+- Emojis in voice, in Settings › Hiro, says what Hiro's voice does with an emoji: nothing, one laugh, or whatever the voice makes of it.
+- The first setup asks which voice Hiro speaks with, when a provider you added has one.
+- Chats has an arrow that goes to the latest message.
+
+#### Changed
+
+- On WhatsApp, a reply in voice is a voice note alone, with any links sent as text beside it.
+- A long reply is spoken sooner, since its voice is made in several pieces at once.
+- When a reply has a feeling, the feeling takes the place of the voice profile's style. Keep in the prompt whatever should always be heard, such as an accent.
+
+#### Removed
+
+- The Get voice reply switch in Chats' options. Hiro replies with takes its place.
+- The notice in Chats that a message was sent.
+
+#### Fixed
+
+- Subtitles under Hiro's face follow the voice that is playing.
+- Hiro's voice no longer reads out links and formatting marks.
+
+### Device app
+
+#### Added
+
+- Reply to one message, or put an emoji on it, and see Hiro's own replies and emojis on yours. The phone needs a new build of the app for this.
+- A chat has a button that goes to the last message.
+
+#### Removed
+
+- The Voice replies switch in a chat's settings. How Hiro replies is chosen in the admin.
+
+### Channel SDK
+
+#### Added
+
+- `EVENT_TYPE_MESSAGE_EMOJI` tells the core that a person put an emoji on a message or took it off, and `EVENT_TYPE_MESSAGE_EMOJIS` carries the emojis a message has now.
+- `EVENT_CHANNEL_SENT_AS` gives the core the ids a channel gave a sent message, so a reply or an emoji finds it.
+- `METADATA_REPLY_TO` in a message's routing metadata names the earlier message it replies to.
+- `AUDIO_WORDS_BESIDE` in an audio item's metadata holds the words sent as text beside a voice note.
+
+## Hiro League 0.3.59 · build 61 - Sun, Dec 27, 2026, 4:46 AM
+
+No user-facing changes.
+
+## Hiro League 0.3.58 · build 60 - Sun, Dec 27, 2026, 3:24 AM
+
+### Core
+
+#### Added
+
+- Reminders keeps an answer for each day of a reminder: mark it done or missed on the page, for today or a day that passed, and take it back.
+- Each reminder has an emoji that Hiro picks when he writes it, and you can change it in the reminder's Details. Reminders you already have show a bell until then.
+- Each person can have a photo, set on the People page and shown beside their messages in Chats. Nobody has one yet: add them there.
+- The Chats message box has an emoji picker.
+- A provider's key shows its last four characters and whether the provider accepts it, checked when you add it and whenever you ask.
+
+#### Changed
+
+- Reminders opens on the day, with a week of days to move between, what is coming up, what you never answered, your routines and what is done. Filter it by person, place, importance or Hiro's own reminders.
+- Chats gives the messages the whole page: Hiro's face and the chat's options are side panels, opened by their buttons.
+- Voice messages are recorded inside the message box, and every voice message plays at the one speed you choose.
+- Other people's chats are opened from the People page, and removing all of a person's messages is there too.
+- Providers has a tab each for Cloud, Plan and Local, in tables you can sort.
+- Lists and statuses across the admin update by themselves, so most Refresh buttons are gone.
+
+#### Fixed
+
+- Messages that mix Arabic and English read in the right direction, line by line.
+
+## Hiro League 0.3.57 · build 59 - Sat, Dec 26, 2026, 4:55 PM
+
+No user-facing changes.
+
+## Hiro League 0.3.56 · build 58 - Sat, Dec 26, 2026, 5:12 AM
+
+### Core
+
+#### Added
+
+- Settings has a Hiro tab, where its photo, name, description, instructions, backstory, chat and voice profiles and face are edited together.
+- Transcription profiles in AI Models & Profiles hold the model that turns voice messages into text, the languages to expect and a daily limit. Pick one in Settings › General › Your voice transcription; the model, languages and limit you already use become the first profile.
+
+#### Changed
+
+- Settings has two new tabs, taken out of Agent. Features holds initiation, reminders and the limits on messages Hiro starts; Skills and tools holds what Hiro can use.
+- Reading skills and looking things up are built in to Hiro and can no longer be switched off.
+- Hiro has a new photo. A photo you picked yourself stays.
+
+#### Removed
+
+- The Characters page, and the places that ask which character to use, are hidden for now. Edit Hiro in Settings › Hiro.
+
+#### Fixed
+
+- Hiro no longer comes back to a reminder a day late when a message about it goes out while Hiro is planning its next look.
+- Opening a searchable list, or picking from it, no longer moves the page.
+
+### UI kit
+
+#### Changed
+
+- The memories table shows its Character filter and column only when the source's `characters` names more than one.
+
+#### Fixed
+
+- Opening `PickSelect`, or picking in it, no longer scrolls the page.
+
+## Hiro League 0.3.55 · build 57 - Fri, Dec 25, 2026, 9:13 PM
+
+### Core
+
+#### Added
+
+- `hiro extension sign-in <app> --as <account>` makes a one-time code that signs a program on this machine in to an app, with the rights of an account you add for programs; it is refused for an Owner and for anyone who signs in by themselves.
+
+## Hiro League 0.3.54 · build 56 - Fri, Dec 25, 2026, 8:09 PM
+
+### Core
+
+#### Changed
+
+- The Chat channels page is now Chats, and shows the messages alone.
+- Chats and the small chat window open on your own chat, not on whichever one was used last.
+- The chat list names the person each chat belongs to, and so does the question asked before clearing a chat.
+
+#### Removed
+
+- The Channels tab, where chats were added, renamed and deleted, is hidden for now. Chats that already exist stay in the chat list.
+
+## Hiro League 0.3.53 · build 55 - Fri, Dec 25, 2026, 7:12 PM
+
+### Core
+
+#### Changed
+
+- Saving a chat to long-term memory costs less: each save sends its own messages once instead of twice, with about 24 turns before them so Hiro still knows who "he" or "she" is.
+- Searching long-term memory costs less while a chat keeps going: the search reads the same messages as the reply, so the model can reuse the last search.
+- The help of "Turns per memory batch" says what the number means and what else a save sees.
+
+## Hiro League 0.3.52 · build 54 - Fri, Dec 25, 2026, 5:22 AM
+
+### Core
+
+#### Added
+
+- Claude reuses the unchanged part of what Hiro sends it, so replies and the moments Hiro decides whether to start a chat cost less. It applies only when a Claude model answers; other models work as before.
+- "Wake frequency" can be set to 55 minutes. Under 1 hour, Claude can reuse the last wake, which costs less.
+- The details of a step in Logs › Graph runs show how many tokens Claude kept for 5 minutes and for 1 hour, and costs count them at their own prices.
+
+#### Changed
+
+- While a chat keeps going, Hiro reads up to twice the number of messages set to be kept, then goes back to that number. After a pause of more than 5 minutes it starts again from that number.
+
+## Hiro League 0.3.51 · build 53 - Fri, Dec 25, 2026, 5:11 AM [FAILED]
+
+### Core
+
+#### Added
+
+- Claude reuses the unchanged part of what Hiro sends it, so replies and the moments Hiro decides whether to start a chat cost less. It applies only when a Claude model answers; other models work as before.
+- "Wake frequency" can be set to 55 minutes. Under 1 hour, Claude can reuse the last wake, which costs less.
+- The details of a step in Logs › Graph runs show how many tokens Claude kept for 5 minutes and for 1 hour, and costs count them at their own prices.
+
+#### Changed
+
+- While a chat keeps going, Hiro reads up to twice the number of messages set to be kept, then goes back to that number. After a pause of more than 5 minutes it starts again from that number.
+
+## Hiro League 0.3.50 · build 52 - Fri, Dec 25, 2026, 4:16 AM
+
+### Core
+
+#### Added
+
+- Settings › General › Voice messages has voice hints, which tell the voice message model what to expect: the languages spoken, the names Hiro knows, your own words and free text. It also shows exactly what the picked model is sent.
+- Gemini Transcribe 1, Google's speech model, can be picked for voice messages. Pick the languages in the voice hints with it; it takes no free text.
+
+#### Changed
+
+- The names Hiro knows (its own, the people's and the apps') are now sent to the voice message model with each voice message. Tap a name in Settings › General › Voice messages to leave it out.
+- The voice message model and its daily limit moved from Default models to Settings › General › Voice messages.
+- Several reminders asked for in one message are saved at the same time, so Hiro answers sooner.
+- A new installation saves memories every 8 turns instead of 3, for about 40% less per turn, and its memory search reads what Hiro knows about each person as well as single facts. An installation you already have keeps its saved settings.
+- A new installation gives the memory graph AI profiles of its own that think at medium, lets most background jobs think at low, and searches memory with Gemini Helium when a Google key is set. "Restore default" on an AI profile uses these new settings too.
+
+## Hiro League 0.3.49 · build 51 - Fri, Dec 25, 2026, 1:08 AM
+
+### Core
+
+#### Added
+
+- An AI profile can warn the owner once 80% of its daily limit is used, on WhatsApp and as a warning in the admin. It is on for a new installation's chat profile; for any other profile, tick "Warn me when 80% of the daily limit is used" in its editor.
+- The admin's chat shows a warning bar when something is wrong with Hiro, such as a channel that is down or an AI limit that is close.
+- The admin's chat says "Hiro is having trouble answering, trying again" while Hiro retries an answer.
+
+#### Changed
+
+- Hiro answers sooner: searching its memory no longer waits for the face's reaction, and the reply is sent before its own feeling is picked.
+- An AI profile's fallback now answers in every job of Hiro's, memory and reading pictures included, when the model fails, is too slow or has used its daily limit.
+- System notices, such as a channel that went down, go to the owner's WhatsApp, starting with "System message:", and no longer appear as messages from Hiro in a chat.
+
+#### Fixed
+
+- Hiro no longer gives up after one empty answer from an AI model: it asks once more, then asks the profile's fallback.
+
+### Device app
+
+#### Added
+
+- The owner sees a warning bar in the chat when something is wrong with Hiro, such as an AI limit that is close. It needs this version of the app and of Hiro League.
+
+## Hiro League 0.3.48 · build 50 - Thu, Dec 24, 2026, 8:41 PM
+
+### Core
+
+#### Added
+
+- AI Models & Profiles lists Gemini Helium, Google's successor to Gemini 4 Hydrogen, at the same price. Hydrogen stays in the list, and a profile you already have keeps its model until you change it.
+
+## Hiro League 0.3.47 · build 49 - Thu, Dec 24, 2026, 7:40 PM
+
+### Core
+
+#### Added
+
+- Settings › General › Logs has a switch, "Send AI traces to LangSmith", which sends each AI call's prompt, answer and steps to your own LangSmith account. It is off at first, asks for your key when you turn it on, and takes effect at once.
+
+#### Changed
+
+- `LANGSMITH_TRACING` and `LANGCHAIN_TRACING_V2` no longer turn LangSmith on: the switch in Settings does. If you sent traces that way, turn the switch on after the upgrade; a key already in the environment or in `hiro.env` is used.
+- Removing an AI provider's key in the admin also removes it from `hiro.env` when Hiro runs as a service.
+
+#### Fixed
+
+- A key typed in the admin is kept when Hiro runs as a service: it is saved in the service's `hiro.env` and used at once. On a service installed before this release, the admin shows the one command to run first.
+
+## Hiro League 0.3.46 · build 48 - Thu, Dec 24, 2026, 3:02 AM
+
+### Core
+
+#### Added
+
+- AI Models & Profiles lists Claude Opus 5.6 and Claude Sonnet 5.6, at the same prices as 5.5. Neither can turn thinking off, so a profile set to off uses their lowest thinking level.
+
+#### Changed
+
+- Sonnet 5.6 is the model recommended for chat with Anthropic. A profile you already have keeps its model until you change it.
+
 ## Hiro League 0.3.45 · build 47 - Thu, Dec 24, 2026, 1:12 AM
 
 ### Core

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // Settings > Reminders and limits > Initiation (Hiro Row 1 - Mind B): how often Hiro wakes for each person to
+  // Settings > Features > Initiation (Hiro Row 1 - Mind B): how often Hiro wakes for each person to
   // decide whether to start a conversation (`initiation.wake_every_min`, saved with the page's Save); the card dims
   // it while the owner has the feature switched off. Under it, the owner's toggle, person by person, for whom Hiro
   // can initiate conversation to: each person's own setting, saved when it is toggled (`WritesFirst`).
@@ -21,6 +21,7 @@
   const CUSTOM = 'custom';
   const FREQUENCIES = [
     { value: '30', label: '30 minutes' },
+    { value: '55', label: '55 minutes' },
     { value: '60', label: '1 hour' },
     { value: '120', label: '2 hours' },
     { value: '240', label: '4 hours' },

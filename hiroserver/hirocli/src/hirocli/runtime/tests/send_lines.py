@@ -11,6 +11,7 @@ from typing import Any
 
 from hirocli.domain.preferences.models_channels import ChannelsPreferences
 from hirocli.domain.preferences.models_chat import ChatPreferences
+from hirocli.domain.preferences.models_feelings import FeelingsPreferences
 from hirocli.runtime.outbound_pipeline import OutboundPipeline
 from hirocli.runtime.outbound_sink import NOT_CONNECTED, TAKEN
 
@@ -68,7 +69,8 @@ def with_send_lines(ctx: Any, channels: Any = None) -> Any:
     channels = channels if channels is not None else Channels()
     if getattr(ctx, "preferences", None) is None:
         ctx.preferences = SimpleNamespace(current=SimpleNamespace(chat=ChatPreferences(),
-                                                                  channels=ChannelsPreferences()))
+                                                                  channels=ChannelsPreferences(),
+                                                                  feelings=FeelingsPreferences()))
     if getattr(ctx, "device_targeting", None) is None:
         ctx.device_targeting = SimpleNamespace(for_conversation=lambda conversation: list(channels.devices))
     if getattr(ctx, "device_names", None) is None:

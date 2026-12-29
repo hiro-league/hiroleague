@@ -13,6 +13,13 @@ from .schema import GraphLoggedSpec, LedgerEntry, graph_logged_spec
 from .sink import LedgerSink
 
 
+def starts_only(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Mark a graph node that only starts its work beside the run and ends at once: it opens no ledger entry. The work
+    writes the node's row itself when it ends (``wrap_graph_callable``), so the row counts one step and one attempt."""
+    fn._is_pre_node_wrapped = True
+    return fn
+
+
 def wrap_graph_node(node_name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
     if getattr(fn, "_is_pre_node_wrapped", False):
         return fn

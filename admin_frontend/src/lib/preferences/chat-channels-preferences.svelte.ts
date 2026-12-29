@@ -1,5 +1,5 @@
 /**
- * Chat channels page tab + URL preferences (`?tab=` + optional `?channel_id=`).
+ * Chats page tab + URL preferences (`?tab=` + optional `?channel_id=`).
  *
  * Tab handling uses `createTabPreferences` (Phase 2 §4a). The controller keeps
  * `selectedChannelId` runtime state and passes it into `setActiveTab` /
@@ -21,10 +21,12 @@ export type ChatChannelsPreferences = {
 };
 
 export function createChatChannelsPreferences(): ChatChannelsPreferences {
+  const allowed = tabIds<ChatChannelsTabPreference>('/chats');
   const tabs = createTabPreferences<ChatChannelsTabPreference>({
     storageKey: PREF_KEYS.chatChannelsActiveTab,
-    defaultTab: 'channels',
-    allowed: tabIds('/chats'),
+    // The page's first tab in this build: Messages while the Channels tab is hidden
+    defaultTab: allowed[0] ?? 'messages',
+    allowed,
     urlParamsToReset: ['channel_id']
   });
 

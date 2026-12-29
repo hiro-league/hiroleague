@@ -596,6 +596,41 @@ def test_a_package_builds_beside_a_checkout_of_the_core_that_runs_not_env0s(two_
     assert seen["script"].as_posix() not in _git(core, "worktree", "list")  # its checkout is gone once built
 
 
+@pytest.mark.parametrize(("answer", "code", "ran"), [
+    ("passed\tbackend\tbackend: ruff and pytest\npassed\tfrontend\tfrontend: check\n", 0, []),
+    ("passed\tbackend\tbackend: ruff and pytest\nnot passed\tfrontend\tfrontend: check\n", 0, ["check"]),
+    ("passed\tbackend\tbackend: ruff\nnot passed\tbackend\tbackend: pytest\npassed\tfrontend\tf: x\n", 0,
+     ["ruff", "pytest"]),
+    ("", 0, ["ruff", "pytest", "check"]),
+    ("passed\tbackend\tbackend: ruff and pytest\n", 2, ["ruff", "pytest", "check"]),  # an engine that can't say
+])
+def test_a_deploy_skips_only_the_checks_that_passed_on_what_it_ships(two_repos, tmp_path, monkeypatch, answer, code,
+                                                                    ran):
+    monkeypatch.setattr(hw, "LOGS", tmp_path / "logs")
+    f = tr.Facts(repo="codehiro", head=_codehiro(tmp_path), core=two_repos["live"])
+    script = tr.hw.repo_dir(0, "codehiro") / "scripts" / "check.sh"
+    script.parent.mkdir(exist_ok=True)
+    script.write_text("")
+    real, asked, did = tr.subprocess.run, [], []
+
+    def answers(args, **kw):
+        if args[0] != hw.bash():
+            return real(args, **kw)
+        asked.append(args[2])
+        return tr.subprocess.CompletedProcess(args, code, stdout=answer, stderr="")
+
+    def stream(out, args, cwd, repo, log, on_line=None, env=None):
+        did.append(next((w for w in ("package.py", "ruff", "pytest", "check") if any(str(a).endswith(w) for a in args)),
+                        args[0]))
+        return 0, ""
+
+    monkeypatch.setattr(tr.subprocess, "run", answers)
+    monkeypatch.setattr(tr, "stream", stream)
+    tr.build_package(tr.Out(None), f, hw.LOGS / "deploy" / "t.log")
+    assert asked == [f"./scripts/check.sh --passed={f.head}:{f.core}"]
+    assert sorted(did) == sorted([*ran, "package.py"])
+
+
 def test_a_package_whose_core_isnt_pinned_is_never_built(two_repos, tmp_path):
     with pytest.raises(hw.Stop, match="the core its package is built with isn't known"):
         tr.build_package(tr.Out(None), tr.Facts(repo="codehiro", head=_codehiro(tmp_path)), tmp_path / "t.log")

@@ -24,7 +24,7 @@ export type AiProfileRow = {
   max_tokens: number | null;
   num_ctx: number | null;
   instructions: string;
-  budget: { max_cost_day: number | null; max_per_hour: number | null; at_once: number };
+  budget: { max_cost_day: number | null; max_per_hour: number | null; at_once: number; warn_near_limit: boolean };
   budget_hint: string;
   today: { asks: number; cost: number; this_hour: number };
   fallback: string | null;
@@ -66,6 +66,9 @@ export type AiProfilesPayload = {
   profiles: AiProfileRow[];
   uses: Record<string, string | null>;
   jobs: AiJobRow[];
+  /** The profiles Hiro holds itself, in order: while there are any, they come before the picks for its chat and its
+   *  voice (`domain/character.default_character_own_profiles`). */
+  hiro_own: { ai: string[]; voice: string[] };
 };
 
 /** A model a local server last reported (`domain/discovered_models.DiscoveredModel`). */

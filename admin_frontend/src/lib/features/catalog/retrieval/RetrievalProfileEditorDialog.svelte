@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
-   * The editor of an embedding, a reranker or a decision profile, shaped like the voice profile editor with fewer fields: Name;
+   * The editor of an embedding, a reranker, a decision or a transcription profile, shaped like the voice profile editor with fewer fields: Name;
    * the Model (the settings' provider → model picker, over the catalog's embedding or rerank models and the local
-   * ones, with a local model's download under it); and for a local reranker where it runs. An embedder whose data is
+   * ones, with a local model's download under it); for a local reranker where it runs; and for transcription the languages to expect. An embedder whose data is
    * indexed keeps its model (the server refuses the change too). Saved through the preferences API.
    */
   import { Lock } from '@lucide/svelte';
@@ -18,6 +18,7 @@
   import PickSelect from '$kit/ui/pick-select.svelte';
   import Section from '$kit/ui/section.svelte';
   import SingleModelPicker from '$lib/features/preferences/SingleModelPicker.svelte';
+  import RemovableChip from '$lib/components/page/RemovableChip.svelte';
   import PrefModelDownload from '$lib/features/preferences/widgets/PrefModelDownload.svelte';
   import { retrieval as ctrl, type RetrievalFields, type RetrievalKind, type RetrievalProfile } from './retrieval-controller.svelte';
 
@@ -53,6 +54,14 @@
       hint: 'Answers with a probability for every option. Cloud models need the provider’s key; a home server’s must be pulled there first.',
       noProviders: 'No decision providers.',
       noModels: 'No decision models for this provider.'
+    },
+    listen: {
+      new: 'New transcription profile',
+      placeholder: 'e.g. Voice messages',
+      label: 'Transcription model',
+      hint: 'Turns voice messages into text. Cloud models need the provider’s key.',
+      noProviders: 'No speech-to-text providers in catalog.',
+      noModels: 'No speech-to-text models for this provider.'
     }
   } as const;
   const w = $derived(WORDS[kind]);
@@ -60,26 +69,31 @@
     label: WORDS[kind].new,
     model: '',
     device: null,
+    languages: [],
     max_cost_day: DAILY_LIMIT_DEFAULT
+  });
+  const copied = (p: RetrievalProfile, label: string): RetrievalFields => ({
+    label,
+    model: p.model,
+    device: p.device ?? null,
+    languages: [...(p.languages ?? [])],
+    max_cost_day: p.max_cost_day ?? null
   });
   let d = $state<RetrievalFields>(blank());
   const saving = new Action();
   $effect(() => {
     if (!open) return;
     saving.error = '';
-    d = profile
-      ? { label: profile.label, model: profile.model, device: profile.device ?? null, max_cost_day: profile.max_cost_day ?? null }
-      : copyOf
-        ? { label: `${copyOf.label} (copy)`, model: copyOf.model, device: copyOf.device ?? null, max_cost_day: copyOf.max_cost_day ?? null }
-        : blank();
+    d = profile ? copied(profile, profile.label) : copyOf ? copied(copyOf, `${copyOf.label} (copy)`) : blank();
   });
 
   const model = $derived(d.model ? ctrl.model(kind, d.model) : undefined);
+  const picked = $derived(d.languages ?? []);
   const usedBy = $derived(profile ? ctrl.usedByLine(kind, profile.id) : '');
   const lock = $derived(profile ? ctrl.lockOf(kind, profile.id) : undefined);
   const dirty = $derived(
     !profile || d.label !== profile.label || d.model !== profile.model || (d.device ?? null) !== (profile.device ?? null) ||
-      (d.max_cost_day ?? null) !== (profile.max_cost_day ?? null)
+      (d.max_cost_day ?? null) !== (profile.max_cost_day ?? null) || picked.join() !== (profile.languages ?? []).join()
   );
 
   async function save() {
@@ -117,7 +131,9 @@
             ? ctrl.catalog.embeddingOptions
             : kind === 'reranker'
               ? ctrl.catalog.rerankPickerOptions
-              : ctrl.catalog.decisionOptions}
+              : kind === 'listen'
+                ? ctrl.catalog.sttOptions
+                : ctrl.catalog.decisionOptions}
           catalogLoaded={ctrl.catalog.loaded}
           catalogAllProviders={ctrl.catalog.catalogAllProviders}
           workspaceActiveProvidersResolved={ctrl.catalog.activeProvidersStore.resolved}
@@ -125,7 +141,9 @@
             ? ctrl.catalog.activeProvidersStore.embeddingActiveProviderIds
             : kind === 'reranker'
               ? ctrl.catalog.activeProvidersStore.rerankActiveProviderIds
-              : ctrl.catalog.activeProvidersStore.decisionActiveProviderIds}
+              : kind === 'listen'
+                ? ctrl.catalog.activeProvidersStore.sttActiveProviderIds
+                : ctrl.catalog.activeProvidersStore.decisionActiveProviderIds}
           busy={!!lock || saving.busy}
           emptyProviders={w.noProviders}
           emptyModelsForProvider={w.noModels}
@@ -133,7 +151,7 @@
           clearTitle="Clear the model"
           onSelect={(id) => (d.model = id ?? '')}
         />
-        {#if kind !== 'decision'}
+        {#if kind === 'embedding' || kind === 'reranker'}
           <PrefModelDownload ctrl={ctrl.downloads} kind={kind === 'embedding' ? 'embedder' : 'reranker'} modelId={d.model} />
         {/if}
         {#if lock}
@@ -160,6 +178,26 @@
             />
           </Field>
         </Section>
+      {/if}
+
+      {#if kind === 'listen'}
+        <Field label="Languages" help="The languages spoken in voice messages.">
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#each picked as code (code)}
+              <RemovableChip label={ctrl.languageName(code)} onremove={() => (d.languages = picked.filter((l) => l !== code))} />
+            {/each}
+            {#if picked.length < 20}
+              <PickSelect
+                value=""
+                options={ctrl.languages.filter((l) => !picked.includes(l.code)).map((l) => ({ value: l.code, label: l.name }))}
+                onchange={(v) => (d.languages = [...picked, v])}
+                placeholder="Add a language"
+                label="a language"
+                class="h-7 w-40 text-xs"
+              />
+            {/if}
+          </div>
+        </Field>
       {/if}
 
       <DailyLimitField

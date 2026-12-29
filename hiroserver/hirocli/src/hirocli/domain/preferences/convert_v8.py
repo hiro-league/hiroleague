@@ -8,7 +8,7 @@ profile (``llm.background_profile``) whole, and Hiro's chat keeps its own, highe
 file is never touched.
 
 1. The default profile is made from Hiro's chat profile: its model, backups (fallback) and context window, with the
-   default profile's settings (``jobs.JOB_PRESETS`` "background": temperature 0, thinking off, 4,096 max tokens) and
+   default profile's settings (``_V8_DEFAULT``: temperature 0, thinking off, 4,096 max tokens) and
    Hiro's chat's daily limit; ``llm.background_profile`` points at it. With no chat profile there is none, and the
    field stays empty.
 2. Nothing runs differently after the upgrade: each background job whose field is empty, and whose model, context
@@ -31,6 +31,10 @@ from .defaults import DAILY_LIMIT_DEFAULT
 from .jobs import job_preset, unique_profile_id
 
 V8 = 8
+
+# The default profile's settings as version 8 made it: temperature, max tokens and thinking. Frozen here, as _V7_JOBS:
+# they are what most v7 jobs ran with, so those jobs stay on it, whatever the code's preset becomes.
+_V8_DEFAULT: tuple[float, int, str] = (0.0, 4096, "off")
 
 _CHAT_FIELD = "llm.chat_profile"
 
@@ -152,7 +156,7 @@ def convert_preferences_v7_to_v8(data: dict[str, Any]) -> tuple[dict[str, Any], 
         chat = profiles.get(_ref(out, _CHAT_FIELD) or "")
         if isinstance(chat, dict) and chat.get("model"):
             default_id = unique_profile_id(profiles, background.profile_id)
-            runs = _runs(chat, background.temperature, background.max_tokens, background.thinking)
+            runs = _runs(chat, *_V8_DEFAULT)
             profiles[default_id] = _profile(background.label, background.id, runs, limit)
             _set(out, background.path, default_id)
     summary.default_profile = default_id

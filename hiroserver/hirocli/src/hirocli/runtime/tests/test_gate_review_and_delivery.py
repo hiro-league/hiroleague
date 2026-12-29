@@ -338,7 +338,8 @@ async def test_delivery_reaches_the_core_chat_always_and_whatsapp_by_the_persons
     event = Event(**{**_due(ws).__dict__, "for_person": owner.person_id})
     monkeypatch.setattr(speak_module.switchboard, "mode", lambda system: switchboard.REAL)
     assert await delivery.deliver(event) == SENT
-    assert channels.calls == [{"to": "201000000000", "text": "Hey! The dentist is in an hour."}] and len(frames) == 1
+    assert channels.calls == [{"to": "201000000000", "text": "Hey! The dentist is in an hour.",
+                               "message_id": event.sending_id}] and len(frames) == 1
     assert _kept(ws)[0]["metadata"]["sent_to"] == ["whatsapp", "app"]
     # No reminders on WhatsApp, their choice: the core's chat only
     update_person(ws, owner.person_id, whatsapp_reminders=False)

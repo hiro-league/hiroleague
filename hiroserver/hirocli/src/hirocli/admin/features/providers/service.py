@@ -8,10 +8,14 @@ from typing import Any
 
 from hirocli.domain.credential_store import CredentialStore, EnvKeysRefused
 from hirocli.domain.model_catalog import get_model_catalog
+from hirocli.domain.service_keys import KeyNotKept
 from hirocli.domain.workspace import resolve_workspace
 from hirocli.tools.provider import (
     ProviderAddApiKeyTool,
     ProviderCheckEndpointTool,
+    ProviderCheckKeyTool,
+    ProviderEnvKeysAddTool,
+    ProviderEnvKeysTool,
     ProviderListConfiguredTool,
     ProviderRemoveTool,
     ProviderSetEndpointTool,
@@ -78,7 +82,10 @@ class ProvidersPageService:
         provider_id: str,
         api_key: str,
         account_id: str | None = None,
-    ) -> Result[None]:
+        *,
+        check: bool = True,
+    ) -> Result[dict[str, Any]]:
+        """Keep a provider's key once its provider took it (``check``), or as it is."""
         if not workspace_id:
             return Result.failure("No workspace selected.")
         pid = provider_id.strip()
@@ -86,12 +93,16 @@ class ProvidersPageService:
         if not pid or not key:
             return Result.failure("Provider and API key are required.")
         try:
-            ProviderAddApiKeyTool().execute(
+            result = ProviderAddApiKeyTool().execute(
                 provider_id=pid,
                 api_key=key,
                 account_id=account_id,
+                check=check,
                 workspace=workspace_id,
             )
+        except (ValueError, KeyNotKept) as refused:  # an account id missing, a password store that keeps nothing
+            log.warning("⚠️ Provider key not kept — HiroAdmin · providers", provider_id=pid, error=str(refused))
+            return Result.failure(str(refused))
         except Exception as exc:
             log.warning(
                 "⚠️ Provider API key add failed — HiroAdmin · providers",
@@ -100,8 +111,17 @@ class ProvidersPageService:
                 error=str(exc),
                 exc_info=True,
             )
-            return Result.failure(str(exc))
-        return Result.success(None)
+            return Result.failure("Something went wrong while saving the key. The logs say what.")
+        return Result.success(asdict(result))
+
+    def check_key(self, workspace_id: str | None, provider_id: str) -> Result[dict[str, Any]]:
+        """Whether a provider's saved key still works: asked now."""
+        if not workspace_id:
+            return Result.failure("No workspace selected.")
+        try:
+            return Result.success(asdict(ProviderCheckKeyTool().execute(provider_id=provider_id, workspace=workspace_id)))
+        except ValueError as refused:  # no such provider, or no key kept for it
+            return Result.failure(str(refused))
 
     def set_local_endpoint(
         self,
@@ -184,17 +204,24 @@ class ProvidersPageService:
             return Result.failure(str(exc))
         return Result.success(bool(raw.removed))
 
-    def scan_environment_for_keys(self, workspace_id: str | None) -> Result[int]:
-        """Import API keys from process env for providers with catalog env vars (like CLI scan-env)."""
+    def env_keys(self, workspace_id: str | None) -> Result[list[dict[str, Any]]]:
+        """The providers not connected yet whose key the server's environment holds: names only."""
         if not workspace_id:
             return Result.failure("No workspace selected.")
         try:
-            entry, _ = resolve_workspace(workspace_id)
-            store = CredentialStore(Path(entry.path), entry.id)
-            n = store.import_detected_env_keys()
+            found = ProviderEnvKeysTool().execute(workspace=workspace_id).found
         except EnvKeysRefused as refused:  # expected in a test environment with fake AI: its words, no traceback
             return Result.failure(str(refused))
-        except Exception as exc:
-            log.warning("⚠️ Provider key scan failed — HiroAdmin · providers", workspace_id=workspace_id, error=str(exc), exc_info=True)
-            return Result.failure(str(exc))
-        return Result.success(int(n))
+        return Result.success([asdict(f) for f in found])
+
+    def add_env_keys(
+        self, workspace_id: str | None, provider_ids: list[str], *, check: bool = True
+    ) -> Result[list[dict[str, Any]]]:
+        """Connect the providers picked from ``env_keys``; each says whether its key was kept."""
+        if not workspace_id:
+            return Result.failure("No workspace selected.")
+        try:
+            done = ProviderEnvKeysAddTool().execute(provider_ids=provider_ids, check=check, workspace=workspace_id)
+        except EnvKeysRefused as refused:
+            return Result.failure(str(refused))
+        return Result.success([asdict(r) for r in done.results])

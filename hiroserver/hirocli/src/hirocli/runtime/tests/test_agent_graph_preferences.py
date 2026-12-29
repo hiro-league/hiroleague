@@ -176,6 +176,26 @@ def test_llm_usage_payload_uses_langchain_usage_metadata_only() -> None:
 
 
 @pytest.mark.asyncio
+async def test_memory_recall_reads_the_replys_whole_history(tmp_path, monkeypatch) -> None:
+    """The search was cut to the latest 25, so its prompt began at another message every turn and none was reused."""
+    runtime = WorkspacePreferencesRuntime(tmp_path)
+    _enable_memory(runtime)
+    _canned_recall(monkeypatch)
+    read: dict = {}
+
+    async def _retrieve(query, **kw):
+        read.update(kw)
+        return RetrievalResult(accumulator=Accumulator(), answer_text="", transcript=[], useful=frozenset(), note="")
+
+    monkeypatch.setattr(MemoryRetriever, "retrieve", staticmethod(_retrieve))
+    group = MemoryNodes(make_agent_services(tmp_path, memory=_MemoryService(), preferences=runtime))
+    grown = [HumanMessage(content=str(n)) for n in range(50)]
+    await group.memory_recall_node({"user_text": "and?", "character_id": "hiro", "messages": grown},
+                                   lambda _event: None)
+    assert read["history"] == grown
+
+
+@pytest.mark.asyncio
 async def test_memory_recall_and_compose_context_injects_memory(tmp_path, monkeypatch) -> None:
     memory = _MemoryService()
     runtime = WorkspacePreferencesRuntime(tmp_path)
@@ -295,7 +315,7 @@ async def test_memory_ingest_delegates_to_windowed_ingest(tmp_path, monkeypatch)
     assert kw["current_reply_text"] == "Noted."
     assert kw["current_reply_id"] == "reply-abc"
     # Windowing knobs threaded from memory.extraction.* (defaults).
-    assert kw["window_turns"] == 3
+    assert kw["window_turns"] == 8
     assert kw["session_gap_minutes"] == 120
     assert kw["chunk_min_tokens"] == 1000
 

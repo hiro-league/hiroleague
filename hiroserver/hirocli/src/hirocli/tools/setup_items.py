@@ -337,6 +337,8 @@ class SetupModelsResult:
     memory: str | None = None
     listen: str | None = None
     memory_locked: bool = False  # memory keeps what it learns with its model already
+    voice: str | None = None  # the voice Hiro speaks with; None = off
+    voices: list[dict[str, str]] = field(default_factory=list)  # those to pick from: value, label, provider_id
 
 
 class SetupModelsTool(Tool):
@@ -365,7 +367,7 @@ class SetupModelsSaveTool(Tool):
     surfaces = frozenset({"http"})
     name = "setup_models_save"
     description = (
-        "Save the model for each thing Hiro does: chat (needed), memory and listening (empty: off for now). Each must "
+        "Save the model for each thing Hiro does: chat (needed), memory, listening and its voice (empty: off for now). Each must "
         "be a kept provider's; memory that has its model keeps it"
     )
     params = {
@@ -373,18 +375,20 @@ class SetupModelsSaveTool(Tool):
         "memory": ToolParam(str, "The model memory keeps what Hiro learns with (empty: memory off for now)",
                             required=False),
         "listen": ToolParam(str, "The model Hiro listens with (empty: off for now)", required=False),
+        "voice": ToolParam(str, "The voice Hiro speaks with, as setup_models lists them (empty: off for now)",
+                           required=False),
         "workspace": _WORKSPACE,
     }
 
     def execute(self, chat: str, memory: str | None = None, listen: str | None = None,
-                workspace: str | None = None) -> SetupModelsSaveResult:
+                voice: str | None = None, workspace: str | None = None) -> SetupModelsSaveResult:
         from ..services.setup import models
 
         ctx = _context(workspace)
         with stories.started(stories.SETUP, "setup.fill", title="AI models", area="SETUP", item="models",
                              source=CORE):
             try:
-                said = models.save(ctx, chat, memory or None, listen or None)
+                said = models.save(ctx, chat, memory or None, listen or None, voice or None)
             except models.ModelsError:
                 story.retitle("AI models: not saved")
                 raise

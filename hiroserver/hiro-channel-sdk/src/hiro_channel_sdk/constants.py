@@ -31,9 +31,13 @@ DELIVER_NOT_SENT: str = "not_sent"
 DELIVER_REFUSED: str = "refused"
 
 # A plugin's own methods are requests too. The WhatsApp plugin's:
-# {to, text?, image_b64?, voice_b64?, voice_seconds?, waveform_b64?, card?} → {"sent": true}; card: the card of a link in
-# the text, {url, title, line, picture_b64?, width?, height?}
+# {to, text?, image_b64?, voice_b64?, voice_seconds?, waveform_b64?, card?, message_id?} → {"sent": true}; card: the card
+# of a link in the text, {url, title, line, picture_b64?, width?, height?}; message_id: the core's id of the message, for
+# EVENT_CHANNEL_SENT_AS
 WHATSAPP_CALL_SEND: str = "send"
+# An emoji on a message the person sent: {to, message_id, emoji} → {"sent": true}; message_id: as the core names a
+# WhatsApp message (WHATSAPP_MESSAGE_ID_PREFIX)
+WHATSAPP_CALL_REACT: str = "react"
 WHATSAPP_CALL_CHECK: str = "check"  # {numbers: [...]} → {"answers": [{query, on_whatsapp, jid}]}
 
 # The pairing code the core makes for an extension it starts, or for an app it installs (the service's environment,
@@ -443,6 +447,26 @@ EVENT_DATA_ANSWERING: str = "answering"
 EVENT_DATA_KEPT: str = "kept"
 EVENT_TYPE_MESSAGE_TRANSCRIBED: str = "message.transcribed"    # transcript is ready for a voice message (audio → text modality mirror)
 EVENT_TYPE_MESSAGE_VOICED: str = "message.voiced"              # spoken audio of a text reply (text → audio modality mirror)
+# A reply's audio item that stands for its words (WhatsApp's voice note), in its metadata: the words that go as text
+# beside it (the lines that hold a link; "" for none). The message's own text goes instead when the voice can't
+AUDIO_WORDS_BESIDE: str = "words_beside"
+# A person put an emoji on a message, or took it off: ref_id names the message (the core's id of it, or the one the
+# channel gave it when it was sent), data its emoji ("" for none). It comes from a channel as that person's
+EVENT_TYPE_MESSAGE_EMOJI: str = "message.emoji"
+EVENT_DATA_EMOJI: str = "emoji"
+# The emojis a message has now, told to its person's phones at each change: ref_id names the message, data its emojis,
+# {"emojis": {"person", "hiro"}}, a side with none left out
+EVENT_TYPE_MESSAGE_EMOJIS: str = "message.emojis"
+EVENT_DATA_EMOJIS: str = "emojis"
+# What a channel plugin tells the core, as itself, once a message went: the ids the channel gave it (its words, its voice
+# note), {message_id, ids}. A person's reply to it or emoji on it names one of them
+EVENT_CHANNEL_SENT_AS: str = "channel.sent_as"
+# In a message's routing metadata: the earlier message it replies to, {id, by, words}. ``by`` is "person" or "hiro"; a
+# channel gives the words it has, and the core's own copy of the message wins. Out, one of Hiro's own that the channel
+# sent has its id there too, ``sent_as``
+METADATA_REPLY_TO: str = "reply_to"
+# How the core names a WhatsApp message: WhatsApp's own id after this
+WHATSAPP_MESSAGE_ID_PREFIX: str = "wa-"
 # A piece of content joined a message already sent (a link's card): ref_id names it, data is the piece as history gives it
 EVENT_TYPE_MESSAGE_CONTENT_ADDED: str = "message.content_added"
 EVENT_TYPE_RESOURCE_CHANGED: str = "resource.changed"          # hint: named cache invalidated — pull via *.list / *.get (Tier 1+ sync substrate)

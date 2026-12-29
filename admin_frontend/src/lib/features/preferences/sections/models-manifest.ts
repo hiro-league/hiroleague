@@ -1,7 +1,7 @@
 /**
  * Declarative manifest for the General (models) tab (manifest rollout). Replaces `ModelsSection`'s
- * two cards: Default models (Hiro's chat / default / reading-pictures AI profiles, Hiro's voice profile and the
- * workspace model picks, with inline embedder/reranker downloads) and Modalities (input/output toggle
+ * two cards: Default models (the default and reading-pictures AI profiles; Hiro's chat and voice are on the Hiro tab,
+ * hiro/hiro-manifest.ts) and Modalities (input/output toggle
  * panels). The tab's field order derives from this manifest (`MODELS_FIELD_ORDER`).
  */
 import { PREFERENCES_SECTION_BODY_IDS } from '$lib/features/preferences/shared/preferences-section-a11y';
@@ -12,86 +12,12 @@ import {
 
 export const MODELS_MANIFEST: PrefTabManifest = {
   cards: [
-    // The features the owner switches on or off as a whole: off, a feature's pages hide, Hiro gets none of its tools
-    // and its background work stops (the ledger's owner_switch; reminders first)
-    {
-      kind: 'card',
-      id: 'features',
-      title: 'Features',
-      bodyId: PREFERENCES_SECTION_BODY_IDS.features,
-      collapsible: true,
-      body: [{ kind: 'custom', component: 'featureSwitches', paths: ['features.off'] }]
-    },
-    // Https on Hiro's names, off until the owner turns it on; it acts at once, outside the saved preferences
-    {
-      kind: 'card',
-      id: 'https',
-      title: 'Https',
-      ownerOnly: true,
-      bodyId: 'preferences-section-https',
-      collapsible: true,
-      body: [{ kind: 'custom', component: 'https', paths: [] }]
-    },
-    // Hiro Row 1 - Body: what draws Hiro's face (a mockup, kept in this browser until the real build), and how its
-    // feeling is picked: the mind names it while writing, or a decision model picks it from the words (phase 5)
-    {
-      kind: 'card',
-      id: 'face',
-      title: "Hiro's face",
-      bodyId: PREFERENCES_SECTION_BODY_IDS.face,
-      collapsible: true,
-      body: [
-        { kind: 'custom', component: 'faceRenderer', paths: [] },
-        {
-          kind: 'select',
-          path: 'feelings.way',
-          options: { mind: 'Hiro names it while writing', model: 'A decision model picks it from the words' }
-        },
-        // Phase 6: how rare the strip's sign is (code keeps it to one message in this many)
-        { kind: 'number', path: 'feelings.strip_every' },
-        // How rare an action on the face is (laughing): code keeps it to one message in this many
-        { kind: 'number', path: 'feelings.action_every' },
-        // How strong a feeling must be for Hiro's face to follow its WhatsApp message (advanced: tuned on real chats)
-        { kind: 'number', path: 'feelings.whatsapp_face_strength' },
-        // Phase 10, an experiment: the reaction to the person's message and the reply's own feeling, each with its
-        // action, switched on or off here and from the chat page's message options
-        {
-          kind: 'grid',
-          cols: 2,
-          fields: [
-            { kind: 'toggle', path: 'feelings.react_feeling' },
-            { kind: 'toggle', path: 'feelings.react_action' },
-            { kind: 'toggle', path: 'feelings.reply_feeling' },
-            { kind: 'toggle', path: 'feelings.reply_action' }
-          ]
-        },
-        {
-          kind: 'gated',
-          // The reaction always asks the decision model, whichever way picks the reply's feeling
-          disabledWhen: (d) =>
-            d.feelings.way !== 'model' && !d.feelings.react_feeling && !d.feelings.react_action,
-          banner: 'Used when a decision model picks the feeling, and for the reaction.',
-          fields: [
-            {
-              kind: 'grid',
-              cols: 2,
-              fields: [
-                { kind: 'searchProfile', profileKind: 'decision', path: 'feelings.profile' },
-                { kind: 'number', path: 'feelings.time_limit_s' },
-                { kind: 'number', path: 'feelings.min_probability' },
-                { kind: 'number', path: 'feelings.min_probability_extras' }
-              ]
-            }
-          ]
-        }
-      ]
-    },
     {
       kind: 'card',
       id: 'modelsDefault',
       title: 'Default models',
       description:
-        "What Hiro chats, reads pictures and speaks with when a character has no profile of its own that can answer, what its background jobs use, and the workspace's other models.",
+        "What Hiro's background jobs use, and what it reads pictures with.",
       bodyId: PREFERENCES_SECTION_BODY_IDS.modelsChat,
       collapsible: true,
       // Each picker is its own titled cell so the 2-column grid packs (no half-empty rows).
@@ -99,18 +25,11 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         {
           kind: 'grid',
           fields: [
-            // Phase 7b step 5: Hiro's chat, reading pictures and Hiro's voice are profiles (Catalog →
-            // Profiles), replacing the default chat / TTS models and the default tuning profile.
-            { kind: 'aiProfile', path: 'llm.chat_profile' },
-            // Beside chat: the profile every background job with none of its own runs on.
+            // The profile every background job with none of its own runs on.
             { kind: 'aiProfile', path: 'llm.background_profile' },
-            { kind: 'model', modelKind: 'stt', path: 'llm.default_stt', labelled: true },
-            // Ground B, phase 5: listening to voice messages has a daily limit, as every profile has
-            { kind: 'number', path: 'llm.stt_max_cost_day' },
-            { kind: 'aiProfile', path: 'llm.vision_profile' },
+            { kind: 'aiProfile', path: 'llm.vision_profile' }
             // The embedders and rerankers are profiles (Catalog → Profiles); each search picks one in
             // the Graph Engine and Knowledge tabs.
-            { kind: 'voiceProfile', path: 'voice.hiro_profile' }
           ]
         },
         // Workspace-wide provider HTTP settings: connection keepalive, plus the response timeout and
@@ -127,30 +46,29 @@ export const MODELS_MANIFEST: PrefTabManifest = {
         }
       ]
     },
-    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
-    // the logs folder may grow (the oldest days go first past it)
+    // The voice messages people send Hiro, turned into text: the model, its daily limit and what it is told to expect
     {
       kind: 'card',
-      id: 'logs',
-      title: 'Logs',
-      bodyId: 'preferences-section-logs',
+      id: 'voiceMessages',
+      title: 'Your voice transcription',
+      description: 'Turns the voice messages you send Hiro into text. How Hiro speaks is on the Hiro tab.',
+      bodyId: PREFERENCES_SECTION_BODY_IDS.modelsStt,
       collapsible: true,
       body: [
-        { kind: 'toggle', path: 'logs.keep_conversation_text' },
-        { kind: 'number', path: 'logs.folder_limit_mb' }
-      ]
-    },
-    // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved.
-    {
-      kind: 'card',
-      id: 'spokenClips',
-      title: 'Spoken clips',
-      description: 'Clips the extensions had spoken (an alert, a Speak node), kept so the same words in the same voice are not paid for again.',
-      bodyId: 'preferences-section-spoken-clips',
-      collapsible: true,
-      body: [
-        { kind: 'number', path: 'voice.clip_cache_mb' },
-        { kind: 'custom', component: 'spokenClipsStats', paths: [] }
+        {
+          kind: 'grid',
+          fields: [{ kind: 'searchProfile', profileKind: 'listen', path: 'llm.listen_profile' }]
+        },
+        // What the voice message model is told to expect, and exactly what it gets
+        {
+          kind: 'custom',
+          component: 'voiceHints',
+          paths: [
+            'llm.voice_hints.names_off',
+            'llm.voice_hints.words',
+            'llm.voice_hints.free_text'
+          ]
+        }
       ]
     },
     {
@@ -218,6 +136,45 @@ export const MODELS_MANIFEST: PrefTabManifest = {
           ]
         }
       ]
+    },
+    // Ground B, phase 4: whether the family's words stay in the logs, Graph Runs and the memory traces, and how big
+    // the logs folder may grow (the oldest days go first past it)
+    {
+      kind: 'card',
+      id: 'logs',
+      title: 'Logs',
+      bodyId: 'preferences-section-logs',
+      collapsible: true,
+      body: [
+        { kind: 'toggle', path: 'logs.keep_conversation_text' },
+        { kind: 'number', path: 'logs.folder_limit_mb' },
+        { kind: 'custom', component: 'langSmith', paths: [] }, // saves at once by its own route
+        // Phase 7b: the spoken-clip cache (from HomeHiro's TTS settings): its size, and what it holds and saved
+        {
+          kind: 'panel',
+          title: 'Spoken clips',
+          hint: 'Clips the extensions had spoken (an alert, a Speak node), kept so the same words in the same voice are not paid for again.',
+          fields: [
+            {
+              kind: 'grid',
+              fields: [
+                { kind: 'number', path: 'voice.clip_cache_mb' },
+                { kind: 'custom', component: 'spokenClipsStats', paths: [] }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    // Https on Hiro's names, off until the owner turns it on; it acts at once, outside the saved preferences
+    {
+      kind: 'card',
+      id: 'https',
+      title: 'Https',
+      ownerOnly: true,
+      bodyId: 'preferences-section-https',
+      collapsible: true,
+      body: [{ kind: 'custom', component: 'https', paths: [] }]
     }
   ]
 };

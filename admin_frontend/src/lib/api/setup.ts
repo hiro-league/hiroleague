@@ -144,10 +144,13 @@ export interface ModelPicks {
   listen: string | null;
   /** Memory keeps what it learns with its model already: it can't change here. */
   memory_locked: boolean;
+  /** The voice Hiro speaks with (null: off for now), and those the providers kept have (none: nothing to offer). */
+  voice: string | null;
+  voices: { value: string; label: string }[];
 }
 
 export const getModelPicks = () => api<ModelPicks>('setup/models');
 
 /** Saved: what was set, in words. */
-export const saveModelPicks = (picks: { chat: string; memory: string | null; listen: string | null }) =>
+export const saveModelPicks = (picks: { chat: string; memory: string | null; listen: string | null; voice: string | null }) =>
   api<{ said: string }>('setup/models', { method: 'POST', body: picks });

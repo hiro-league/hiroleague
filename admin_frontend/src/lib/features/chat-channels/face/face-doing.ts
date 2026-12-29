@@ -79,6 +79,22 @@ export function actionOf(
   return { name: found, when: WHEN.find((w) => w === when) ?? 'before', strength: level };
 }
 
+/** Whether a message's feeling is settled: it carries one, or why it shows none (`not_shown`). A reply whose feeling a
+ *  model picks arrives before it, and the core adds either of them a moment later. */
+export function expressionSettled(metadata: Record<string, unknown> | undefined): boolean {
+  return Boolean(metadata?.expression || metadata?.not_shown);
+}
+
+/** Where a reply's words are when its feeling lands: not started, being said, or over. */
+export type WordsNow = 'to come' | 'being said' | 'over';
+
+/** When an action that landed after its reply plays: with its words still to come, as it was picked, except that
+ *  nothing is held back for it; too late to come before them, during them; with the words over, at once. */
+export function lateWhen(when: FaceAction['when'], words: WordsNow): 'during' | 'after' | 'now' {
+  if (words === 'over') return 'now';
+  return when === 'after' ? 'after' : 'during';
+}
+
 const AT_REST: FaceFeeling = { name: 'neutral', strength: 1 };
 
 /** The feeling a message carries (its metadata's `expression`, kept by the core); at rest (neutral) for a message

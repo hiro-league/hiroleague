@@ -1,3 +1,5 @@
+import { base } from '$app/paths';
+import type { ReplyWay } from '$lib/format/reply-ways';
 import { apiRequest } from './client';
 
 /** A person in the family list (Phase 6). */
@@ -12,6 +14,8 @@ export type Person = {
   whatsapp_reminders: boolean;
   /** Hiro may write to them first: the owner's switch. Until the owner chooses, an Owner is on, anyone else off. */
   hiro_writes_first: boolean;
+  /** How Hiro replies to them; "" = as the house. */
+  replies_with: ReplyWay | '';
   /** The first of role_ids, in the roles' order: what an app that knows one role reads. */
   role_id: string;
   /** Every role they hold, in the roles' order (Owner first); their rights add up. */
@@ -21,6 +25,8 @@ export type Person = {
   has_sign_in: boolean;
   created_at: string;
   updated_at: string;
+  /** Which photo they have; "" = none. Its address is `personPhotoSrc`. */
+  photo: string;
 };
 
 export type Role = {
@@ -43,6 +49,7 @@ export type PersonFields = {
   whatsapp_reminders: boolean;
   /** Left out when adding a person: the owner hasn't chosen yet. */
   hiro_writes_first?: boolean;
+  replies_with: ReplyWay | '';
 };
 
 export async function listPeople() {
@@ -59,6 +66,19 @@ export async function updatePerson(personId: string, fields: Partial<PersonField
 
 export async function removePerson(personId: string) {
   return apiRequest<{ removed: string }>(`/people/${encodeURIComponent(personId)}`, { method: 'DELETE' });
+}
+
+/** Where a person's photo is; null with none. A new photo has a new address, so the browser keeps each one. */
+export function personPhotoSrc(personId: string | undefined, photo: string | undefined): string | null {
+  return personId && photo ? `${base}/api/people/${encodeURIComponent(personId)}/photo?v=${encodeURIComponent(photo)}` : null;
+}
+
+export async function setPersonPhoto(personId: string, dataUrl: string) {
+  return apiRequest<{ person: Person }>(`/people/${encodeURIComponent(personId)}/photo`, { method: 'PUT', body: { data_url: dataUrl } });
+}
+
+export async function removePersonPhoto(personId: string) {
+  return apiRequest<{ person: Person }>(`/people/${encodeURIComponent(personId)}/photo`, { method: 'DELETE' });
 }
 
 /** `signOutOthers`: end their sessions in their other browsers and apps (the core's default when absent). */

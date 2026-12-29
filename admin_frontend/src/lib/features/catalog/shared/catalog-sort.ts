@@ -1,9 +1,6 @@
-import type { CatalogModelRow, CatalogProviderRow } from '$lib/api/catalog';
+import type { CatalogModelRow } from '$lib/api/catalog';
 import type { SortDirection } from '$kit/ui/sort.svelte';
 import { allCatalogKinds } from './catalog-filter-ui';
-
-export const PROVIDER_SORT_COLUMNS = ['provider', 'hosting', 'updated'] as const;
-export type ProviderSortColumn = (typeof PROVIDER_SORT_COLUMNS)[number];
 
 export const MODEL_SORT_COLUMNS = ['provider', 'model', 'kind', 'class', 'hosting', 'context'] as const;
 export type ModelSortColumn = (typeof MODEL_SORT_COLUMNS)[number];
@@ -18,26 +15,6 @@ function compareNumbers(a: number | null, b: number | null, direction: SortDirec
   const bv = b ?? -1;
   const cmp = av === bv ? 0 : av < bv ? -1 : 1;
   return direction === 'asc' ? cmp : -cmp;
-}
-
-export function sortProviders(
-  rows: CatalogProviderRow[],
-  sortBy: ProviderSortColumn,
-  direction: SortDirection
-): CatalogProviderRow[] {
-  const list = [...rows];
-  list.sort((a, b) => {
-    switch (sortBy) {
-      case 'hosting':
-        return compareStrings(a.hosting ?? '', b.hosting ?? '', direction);
-      case 'updated':
-        return compareStrings(a.metadata_updated_at ?? '', b.metadata_updated_at ?? '', direction);
-      case 'provider':
-      default:
-        return compareStrings(a.display_name, b.display_name, direction);
-    }
-  });
-  return list;
 }
 
 export function sortModels(

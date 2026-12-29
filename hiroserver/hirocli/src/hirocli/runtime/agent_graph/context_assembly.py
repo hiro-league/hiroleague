@@ -261,8 +261,8 @@ def instructions_block(instructions: str, name: str = "", clock: str = "",
 
 
 def output_format_block(form: str, name: str = "") -> ContextBlock | None:
-    """The reply's answer form (``ReplyForm``'s fields), asked for while the character's feelings are on: its reply,
-    and the feeling beside it. None with no form (feelings off: the reply answers in its own words). Pure."""
+    """The reply's answer form (``ReplyForm``'s fields): its words, its emoji on the person's message, the message it
+    quotes, and the feeling beside them while the mind names it. None with no form. Pure."""
     if not form:
         return None
     body = f"Answer with this form only:\n\n{form}".replace(NAME, name or THE_PERSON)

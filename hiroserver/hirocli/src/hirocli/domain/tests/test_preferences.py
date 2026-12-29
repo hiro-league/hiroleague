@@ -187,7 +187,7 @@ def test_load_preferences_missing_file_persists_defaults(tmp_path: Path) -> None
     assert not preferences_file(ws).exists()
     prefs = load_preferences(ws)
     assert preferences_file(ws).is_file()
-    assert prefs.version == 8
+    assert prefs.version == 9
     assert prefs.media.input.voice is True
     assert prefs.chat.max_messages == 25
 
@@ -662,7 +662,8 @@ def test_build_policy_snapshot_and_channel_list_voice_capabilities(
 
     prefs = WorkspacePreferences.model_validate(
         {
-            "llm": {"default_stt": "openai:stt-one"},
+            "llm": {"listen_profile": "listen"},
+            "listen": {"profiles": {"listen": {"label": "Listen", "model": "openai:stt-one"}}},
             "voice": {"profiles": {"v1": {"label": "V1", "model": "google:tts-one", "voice": "kore"}}},
         }
     )

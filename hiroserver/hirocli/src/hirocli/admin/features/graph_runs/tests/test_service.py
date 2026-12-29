@@ -132,15 +132,11 @@ def test_tail_initial_filters_before_line_limit(tmp_path: Path) -> None:
     assert [row["run_id"] for row in result.data.rows] == ["chat-1"]
 
 
-def test_langsmith_url_none_without_api_key(monkeypatch) -> None:
-    for key in ("LANGCHAIN_API_KEY", "LANGSMITH_API_KEY"):
-        monkeypatch.delenv(key, raising=False)
-
-    assert langsmith_url_for_run("chat-inbound-1") is None
+def test_langsmith_url_none_without_api_key() -> None:
+    assert langsmith_url_for_run("chat-inbound-1", None) is None
 
 
-def test_langsmith_url_prefers_run_url_from_client(monkeypatch) -> None:
-    monkeypatch.setenv("LANGCHAIN_API_KEY", "test-key")
+def test_langsmith_url_prefers_run_url_from_client() -> None:
     ledger_id = "chat-xyz"
     trace_id = str(uuid.uuid5(uuid.NAMESPACE_URL, ledger_id))
     mock_run = MagicMock()
@@ -148,12 +144,11 @@ def test_langsmith_url_prefers_run_url_from_client(monkeypatch) -> None:
 
     with patch("langsmith.Client") as client_cls:
         client_cls.return_value.read_run.return_value = mock_run
-        assert langsmith_url_for_run(ledger_id) == mock_run.url
+        assert langsmith_url_for_run(ledger_id, "test-key") == mock_run.url
         client_cls.return_value.read_run.assert_called_once_with(trace_id, load_child_runs=False)
 
 
-def test_langsmith_url_uses_get_run_url_when_no_direct_url(monkeypatch) -> None:
-    monkeypatch.setenv("LANGCHAIN_API_KEY", "test-key")
+def test_langsmith_url_uses_get_run_url_when_no_direct_url() -> None:
     mock_run = MagicMock()
     mock_run.url = None
 
@@ -161,15 +156,14 @@ def test_langsmith_url_uses_get_run_url_when_no_direct_url(monkeypatch) -> None:
         inst = client_cls.return_value
         inst.read_run.return_value = mock_run
         inst.get_run_url.return_value = "https://smith.example/built"
-        assert langsmith_url_for_run("chat-a") == "https://smith.example/built"
+        assert langsmith_url_for_run("chat-a", "test-key") == "https://smith.example/built"
         inst.get_run_url.assert_called_once_with(run=mock_run)
 
 
-def test_langsmith_url_none_when_read_run_fails(monkeypatch) -> None:
-    monkeypatch.setenv("LANGCHAIN_API_KEY", "test-key")
+def test_langsmith_url_none_when_read_run_fails() -> None:
     with patch("langsmith.Client") as client_cls:
         client_cls.return_value.read_run.side_effect = OSError("network")
-        assert langsmith_url_for_run("chat-b") is None
+        assert langsmith_url_for_run("chat-b", "test-key") is None
 
 
 TODAY = date(2026, 12, 7)

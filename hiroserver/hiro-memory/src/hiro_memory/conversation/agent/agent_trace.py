@@ -132,7 +132,8 @@ def _step_usage(model_id: str, row: dict[str, Any]) -> dict[str, Any]:
 
     Carries the model id (so the sub-row prices) + whichever per-turn token counts the event
     recorded. The provider prefix mirrors ``_write_recall_usage`` — the pricing catalog is keyed by
-    the prefixed ``provider:model`` id."""
+    the prefixed ``provider:model`` id. A row names the model that answered it (a backup's, when one did)."""
+    model_id = str(row.get("model_id") or model_id)
     usage: dict[str, Any] = {
         "provider": model_id.partition(":")[0] if ":" in model_id else "",
         "model": model_id,

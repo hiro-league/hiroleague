@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { faceDoing, feelingIn, feelingOf, actionOf, stripSignOf, stripText, type PageState } from './face-doing';
+import {
+  actionOf,
+  expressionSettled,
+  faceDoing,
+  feelingIn,
+  feelingOf,
+  lateWhen,
+  stripSignOf,
+  stripText,
+  type PageState
+} from './face-doing';
 
 const rest: PageState = {
   drafting: false,
@@ -120,5 +130,22 @@ describe("a person's message's reaction (phase 10)", () => {
     const acted = { expression: { by: 'mind', action: { name: 'laughing', when: 'during' } } };
     expect(feelingIn(acted, KNOWN)).toBeNull();
     expect(feelingOf(acted, KNOWN)).toEqual({ name: 'neutral', strength: 1 });
+  });
+});
+
+describe('a feeling that lands after its reply', () => {
+  it('is settled once the message carries it, or why it shows none', () => {
+    expect(expressionSettled(undefined)).toBe(false);
+    expect(expressionSettled({ said: { kind: 'reply' } })).toBe(false);
+    expect(expressionSettled({ expression: { feeling: 'happy' } })).toBe(true);
+    expect(expressionSettled({ not_shown: { feeling: { why: 'unsure' } } })).toBe(true);
+  });
+
+  it('plays its action where the words still leave room for it', () => {
+    expect(lateWhen('before', 'to come')).toBe('during');
+    expect(lateWhen('before', 'being said')).toBe('during');
+    expect(lateWhen('after', 'being said')).toBe('after');
+    expect(lateWhen('after', 'over')).toBe('now');
+    expect(lateWhen('during', 'over')).toBe('now');
   });
 });

@@ -36,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 # Local kinds whose models are discovered from the server (one address each).
 DISCOVERABLE_LOCAL_PROVIDERS: tuple[str, ...] = ("lm_studio", "ollama")
+# Every server in the home the core asks: those, and the ones that speak (services/voice), which hold no chat model.
+LOCAL_SERVERS: tuple[str, ...] = (*DISCOVERABLE_LOCAL_PROVIDERS, "audio_cpp")
 LIST_TIMEOUT_S = 5.0
 
 
@@ -83,7 +85,7 @@ def local_server_url(
 
 
 def probe_local_models(provider_id: str, base_url: str) -> list[DiscoveredModel]:
-    """The chat models the server has now. Raises LocalServerError when it can't say."""
+    """The models the server has now: chat models, or speech ones from a server that speaks. Raises LocalServerError when it can't say."""
     base = base_url.rstrip("/")
     if base.endswith("/v1"):
         base = base[: -len("/v1")]
@@ -92,6 +94,8 @@ def probe_local_models(provider_id: str, base_url: str) -> list[DiscoveredModel]
             return _ollama_models(base)
         if provider_id == "lm_studio":
             return _lm_studio_models(base)
+        if provider_id in LOCAL_SERVERS:
+            return _openai_compatible_models(provider_id, base)
     except httpx.ConnectError as exc:
         raise LocalServerError(f"can't connect to {base} (is the server running?)") from exc
     except httpx.TimeoutException as exc:

@@ -25,6 +25,7 @@ from ..domain.blob_store import (
 )
 from ..domain.character import resolve_character_photo_file_for_http
 from ..domain.files_resolver import resolve_blob_id_with_kind
+from ..domain.message_marks import emojis_lately
 from ..domain.pairing import revoke_approved_device
 from ..tools.character import CharacterListTool
 from ..tools.conversation import (
@@ -43,11 +44,13 @@ from .site_names import SITE_NAMES_REQUEST_HANDLERS
 from .extensions_for_extensions import EXTENSIONS_REQUEST_HANDLERS
 from .asks_between_extensions import ASK_REQUEST_HANDLERS
 from .device_problems import DEVICE_PROBLEM_HANDLERS
+from .emojis import persons_emoji
 from .logs_for_extensions import LOGS_REQUEST_HANDLERS
 from .uses_for_extensions import USES_REQUEST_HANDLERS
 from .envelope_factory import EnvelopeFactory
 from .notify import NOTIFY_REQUEST_HANDLERS
 from .people_for_extensions import PEOPLE_REQUEST_HANDLERS
+from .problems import of_hiro
 from .request_handler import (
     ALL_CALLERS,
     ANY_DEVICE,
@@ -162,6 +165,30 @@ async def handle_messages_history(params: dict[str, Any], ctx: RequestContext) -
     return {"messages": result.messages}
 
 
+async def handle_messages_react(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    """A person's emoji on a message of their conversation, from their phone ("" takes it off): the message's emojis
+    after it, or why not, in words."""
+    channel_id, message_id = params.get("channel_id"), params.get("message_id")
+    if channel_id is None or not message_id:
+        raise ValueError("channel_id and message_id are required")
+    await asyncio.to_thread(_own_conversation, ctx, int(channel_id))
+    try:
+        emojis = await persons_emoji(ctx.server_ctx, int(channel_id), str(message_id), str(params.get("emoji") or ""))
+    except ValueError as exc:  # no such message, or not one emoji: words for a person
+        raise RequestRefused("invalid", str(exc)) from exc
+    return {"emojis": emojis}
+
+
+async def handle_messages_emojis(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    """The emojis of a conversation's latest messages, for a phone that was away when they changed: history brings new
+    messages only."""
+    channel_id = params.get("channel_id")
+    if channel_id is None:
+        raise ValueError("channel_id is required")
+    await asyncio.to_thread(_own_conversation, ctx, int(channel_id))
+    return {"emojis": await asyncio.to_thread(emojis_lately, ctx.workspace_path, int(channel_id))}
+
+
 async def handle_policy_get(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
     del params
     tool = PolicyGetTool()
@@ -176,6 +203,16 @@ async def handle_policy_get(params: dict[str, Any], ctx: RequestContext) -> dict
         version=payload.get("resource_sync_version"),
     )
     return payload
+
+
+async def handle_problems_list(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
+    """What is wrong with Hiro now, the warning on the owner's phone (runtime/problems.py). Another person's phone may
+    ask too, and is told nothing: a refusal would be a warning in the logs each time it asks."""
+    del params
+    if ctx.caller is None or not ctx.caller.owner_grade:
+        return {"problems": []}
+    found = await of_hiro(ctx.server_ctx, with_critical=True)
+    return {"problems": [p.model_dump(include={"id", "title", "fix", "since", "tone"}) for p in found]}
 
 
 async def handle_characters_list(params: dict[str, Any], ctx: RequestContext) -> dict[str, Any]:
@@ -398,6 +435,8 @@ _TALK: DeviceRight = ("assistant", "talk")
 DEVICE_RIGHTS: Final[dict[str, DeviceRight]] = {
     "channels.list": _SEE_CONVERSATIONS,
     "messages.history": _SEE_CONVERSATIONS,
+    "messages.emojis": _SEE_CONVERSATIONS,
+    "messages.react": _TALK,
     "files.head": _SEE_CONVERSATIONS,
     "files.get": _SEE_CONVERSATIONS,
     "channels.clear_messages": ("conversations", "change"),
@@ -405,6 +444,7 @@ DEVICE_RIGHTS: Final[dict[str, DeviceRight]] = {
     "policy.get": _TALK,
     METHOD_CORE_INFO: ANY_DEVICE,
     "logs.report": ANY_DEVICE,  # the device app's own problems
+    "problems.list": ANY_DEVICE,  # answered with what is wrong for the owner only
     "device.unpair": ANY_DEVICE,  # a device removes its own pairing
 }
 
@@ -417,7 +457,10 @@ _REGISTERED_HANDLERS: Final[tuple[tuple[str, Any, frozenset[str]], ...]] = (
     ("files.head", handle_files_head, DEVICES_ONLY),
     ("files.get", handle_files_get, DEVICES_ONLY),
     ("messages.history", handle_messages_history, DEVICES_ONLY),
+    ("messages.emojis", handle_messages_emojis, DEVICES_ONLY),
+    ("messages.react", handle_messages_react, DEVICES_ONLY),
     ("policy.get", handle_policy_get, DEVICES_ONLY),
+    ("problems.list", handle_problems_list, DEVICES_ONLY),
     ("device.unpair", handle_device_unpair, DEVICES_ONLY),
     (METHOD_CORE_INFO, handle_core_info, ALL_CALLERS),
     # Phase 4: an extension's WhatsApp messages go out through the core (extensions only).

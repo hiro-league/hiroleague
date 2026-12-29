@@ -13,7 +13,9 @@ from hiro_commons import switchboard
 
 from hirocli.domain import credential_store, found_keys
 from hirocli.domain.credential_store import CredentialStore
+from hirocli.domain.model_catalog import get_model_catalog
 from hirocli.domain.preferences import load_preferences
+from hirocli.runtime.preferences_runtime import preferences_runtime_for
 from hirocli.services.setup import core_items, key_check, models, providers
 from hirocli.services.setup.core_items import Context
 
@@ -102,7 +104,7 @@ def test_a_job_no_kept_provider_does_stays_off(ctx: Context) -> None:
     assert picks.chat and picks.memory is None and picks.listen is None
     said = models.save(ctx, picks.chat, None, None)
     prefs = load_preferences(ctx.path)
-    assert prefs.memory.enabled is True and prefs.graph.embedder_profile is None and prefs.llm.default_stt is None
+    assert prefs.memory.enabled is True and prefs.graph.embedder_profile is None and prefs.llm.listen_profile is None
     assert "Long-term memory is off for now." in said and "won't understand voice messages" in said
 
 
@@ -115,9 +117,72 @@ def test_the_picks_are_saved_and_shown_again(ctx: Context) -> None:
     assert core_items.read_items(ctx)[1].done  # the AI item is done
 
 
+def test_with_claude_and_a_google_key_recall_runs_on_geminis_fast_model_and_the_rest_on_claude(ctx: Context) -> None:
+    providers.save(ctx, [], [providers.Added(provider_id="anthropic", api_key=GOOD),
+                             providers.Added(provider_id="google", api_key=GOOD)])
+    picks = models.suggested(ctx)
+    models.save(ctx, picks.chat, picks.memory, picks.listen)
+    prefs = load_preferences(ctx.path)
+    recall = prefs.ai.profiles[prefs.memory.retrieval.profile or ""]
+    assert (recall.model, recall.thinking, recall.max_cost_day) == ("google:gemini-helium", "low", 2.0)
+    others = (prefs.llm.background_profile, prefs.initiation.profile, prefs.graph.extraction_profile,
+              prefs.graph.small_profile)
+    assert picks.chat.startswith("anthropic:")
+    assert {prefs.ai.profiles[pid or ""].model for pid in others} == {picks.chat}
+
+
 def test_a_model_of_a_provider_not_kept_is_refused(ctx: Context) -> None:
     providers.save(ctx, [], [providers.Added(provider_id="anthropic", api_key=GOOD)])
     with pytest.raises(models.ModelsError, match="isn't one you use"):
         models.save(ctx, "openai:gpt-6.1-sol", None, None)
     with pytest.raises(models.ModelsError, match="Pick the model Hiro chats with"):
         models.save(ctx, "", None, None)
+
+
+# --- Hiro's voice ---
+
+
+def test_a_voice_is_offered_when_a_kept_provider_can_speak_and_none_is_picked_unseen(ctx: Context) -> None:
+    providers.save(ctx, [], [providers.Added(provider_id="anthropic", api_key=GOOD)])
+    assert models.suggested(ctx).voices == []
+    providers.save(ctx, [], [providers.Added(provider_id="google", api_key=GOOD)])
+    picks = models.suggested(ctx)
+    presets = get_model_catalog().get_provider("google").tts_voices
+    assert [v.value for v in picks.voices] == [f"google:{v.id.lower()}" for v in presets] and picks.voice is None
+    said = models.save(ctx, picks.chat, picks.memory, picks.listen, None)
+    voice = load_preferences(ctx.path).voice
+    assert (voice.hiro_profile, voice.replies_with) == (None, "same") and "speaks" not in said
+
+
+def test_the_first_voice_picked_makes_hiros_profile_and_hiro_reply_at_random(ctx: Context) -> None:
+    providers.save(ctx, [], [providers.Added(provider_id="google", api_key=GOOD)])
+    picks = models.suggested(ctx)
+    said = models.save(ctx, picks.chat, picks.memory, picks.listen, "google:puck")
+    voice = load_preferences(ctx.path).voice
+    profile = voice.profiles[voice.hiro_profile or ""]
+    assert (profile.model, profile.voice, profile.voice_label) == (
+        get_model_catalog().suggested_defaults("google")["tts"], "puck", "Puck")
+    assert voice.replies_with == "random" and "speaks with Puck" in said
+    assert models.suggested(ctx).voice == "google:puck"
+
+    # Another voice moves the same profile; how Hiro replies is the home's own by now
+    preferences_runtime_for(ctx.path).change(lambda p: setattr(p.voice, "replies_with", "same"))
+    models.save(ctx, picks.chat, picks.memory, picks.listen, "google:kore")
+    voice = load_preferences(ctx.path).voice
+    assert [p.voice for p in voice.profiles.values()] == ["kore"] and voice.replies_with == "same"
+    models.save(ctx, picks.chat, picks.memory, picks.listen, None)
+    voice = load_preferences(ctx.path).voice
+    assert voice.hiro_profile is None and len(voice.profiles) == 1  # off, its profile kept for later
+
+
+def test_how_hiro_replies_stays_as_it_was_chosen_before_the_first_voice(ctx: Context) -> None:
+    providers.save(ctx, [], [providers.Added(provider_id="google", api_key=GOOD)])
+    preferences_runtime_for(ctx.path).change(lambda p: setattr(p.voice, "replies_with", "text"))
+    models.save(ctx, models.suggested(ctx).chat, None, None, "google:puck")
+    assert load_preferences(ctx.path).voice.replies_with == "text"
+
+
+def test_a_voice_no_kept_provider_has_is_refused(ctx: Context) -> None:
+    providers.save(ctx, [], [providers.Added(provider_id="openai", api_key=GOOD)])
+    with pytest.raises(models.ModelsError, match="voice"):
+        models.save(ctx, models.suggested(ctx).chat, None, None, "google:puck")

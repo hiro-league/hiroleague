@@ -25,6 +25,17 @@ const SCHEMA = {
 const byKey = (fields: FieldSpec[]) => Object.fromEntries(fields.map((f) => [f.key, f]));
 
 describe('fieldsFromSchema', () => {
+  it("leaves out a setting of a feature the core's ledger hides", () => {
+    const keys = fieldsFromSchema({
+      properties: {
+        seen: { type: 'string', feature: 'devices' },
+        hidden: { type: 'string', feature: 'characters' },
+        plain: { type: 'string' }
+      }
+    }).map((f) => f.key);
+    expect(keys).toEqual(['seen', 'plain']);
+  });
+
   it('derives ordered field specs with types, titles, secret + default', () => {
     const fields = fieldsFromSchema(SCHEMA);
     expect(fields.map((f) => f.key)).toEqual([

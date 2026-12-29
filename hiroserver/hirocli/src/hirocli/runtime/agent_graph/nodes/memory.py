@@ -21,9 +21,11 @@ from hiro_commons import tasks
 from hiro_commons.log import Logger
 from langgraph.types import RetryPolicy, StreamWriter
 
-from ....domain.expression import read_reply
+from ....domain.expression import Answer, read_answer
 from ....domain.memory import resolve_memory_user_id, speaker_name
+from ....services.ai_ask.backups import off_the_clock
 from ..events import (
+    GRAPH_EMOJI_ONLY,
     GRAPH_ERROR,
     GRAPH_MEMORY_RETRIEVED,
     GRAPH_MEMORY_STORED,
@@ -112,8 +114,8 @@ class MemoryNodes(NodeGroup):
         ``memory.retrieval.*`` config), which ends by naming the items the reply needs. The reply gets those
         items and the search's note on them, or, with none, how the search ended (``memory_ended``): it found
         nothing useful, it couldn't run, or no search was needed. When the search's last answer can't be read, the
-        reply gets everything found. Runs after ``trim_history`` so the
-        history it sees is already bounded to ``chat.max_messages``.
+        reply gets everything found. Runs after ``trim_history``, and
+        reads the reply's whole history.
         """
         text = state.get("user_text") or ""
         observe(input=f"q: {text[:160]}" if text.strip() else "q: <empty>")
@@ -199,9 +201,11 @@ class MemoryNodes(NodeGroup):
         )
         agent_name = await asyncio.to_thread(get_character_name, self.services.workspace_path,
                                              state.get("character_id", ""))
-        # History = the trimmed prior turns (bounded by chat.max_messages in trim_history). The
-        # current user turn isn't in ``messages`` yet (it's ``user_text``, appended later by
-        # context_build) — so this is exactly the anaphora context the loop's turn 1 resolves against.
+        # History = the prior turns, the same ones the reply reads. They keep their first message while the person keeps
+        # writing (chat_history.growing_window), so the provider can reuse the last search's prompt: cutting them to
+        # the latest few here changed that first message every turn. The current user turn isn't in ``messages`` yet
+        # (it's ``user_text``, appended later by context_build) — so this is exactly the anaphora context the loop's
+        # turn 1 resolves against.
         history = list(state.get("messages") or [])
 
         t0 = time.perf_counter()
@@ -323,18 +327,22 @@ class MemoryNodes(NodeGroup):
         subscribers. Long-term memory ingestion is intentionally NOT done here —
         it's split into the sibling ``memory_ingest`` node so the reply/TTS path
         does not wait on the (slow) Graphiti write (see chat.py graph wiring).
+
+        An answer that is an emoji alone has no reply to announce: it is ``GRAPH_EMOJI_ONLY``, and the turn is
+        complete with it.
         """
         msgs = state.get("messages", []) or []
-        reply_text = ""
-        if msgs:
-            reply_text = normalize_reply_content(msgs[-1].content)
-        expression = None
-        if reply_text and state.get("feelings"):
-            # The character's feelings on: the answer is its reply with the feeling beside it (Row 1 - Body). One
-            # that can't be read as the form goes as plain words, with no feeling
-            reply_text, expression = self._reply_and_feeling(reply_text, state)
+        answer = self._read_answer(normalize_reply_content(msgs[-1].content), state) if msgs else Answer()
+        reply_text = answer.words
 
-        observe(input=f"user: {state.get('user_text') or ''} · assistant: {reply_text}")
+        observe(input=f"user: {state.get('user_text') or ''} · assistant: {reply_text or answer.emoji}")
+
+        if answer.emoji and not reply_text:
+            log.info("✅ reply — an emoji alone", inbound_id=state.get("inbound_id", ""))
+            emit_outcome(writer, state, NodeOutcome(
+                event=(GRAPH_EMOJI_ONLY, {"thread_id": state.get("thread_id", ""), "emoji": answer.emoji}),
+                event_identity_keys=IDENTITY_PEER_KEYS))
+            return {"reply_text": None, "emoji_alone": answer.emoji}
 
         if not reply_text:
             observe(output="error: empty_reply")
@@ -369,12 +377,15 @@ class MemoryNodes(NodeGroup):
                         "thread_id": state.get("thread_id", ""),
                         "reply_text": reply_text,
                         "reply_id": reply_id,
-                        "expression": expression,
+                        "emoji": answer.emoji,
+                        "quote": answer.quote,
+                        "expression": answer.expression if state.get("feelings") else None,
                         # The character wrote these words, read with the person's message (a decision model may
                         # pick their feeling, Row 1 - Body phase 5)
                         "written": True,
                         "user_text": str(state.get("user_text") or ""),
                         "request_voice_reply": bool(state.get("request_voice_reply", False)),
+                        "voice_alone": bool(state.get("voice_alone", False)),
                         "knowledge_sources": self._reply_knowledge_sources(state),
                     },
                 ),
@@ -385,17 +396,21 @@ class MemoryNodes(NodeGroup):
         return {"reply_text": reply_text, "reply_id": reply_id}
 
     @staticmethod
-    def _reply_and_feeling(text: str, state: GraphState) -> tuple[str, dict[str, Any] | None]:
-        """The reply's words and its expression, out of an answer asked for in ``ReplyForm``; the whole text with
-        no expression when the answer isn't the form (one warning: the face stays at rest)."""
-        words, expression = read_reply(text)
-        if expression is None:
+    def _read_answer(text: str, state: GraphState) -> Answer:
+        """The turn's last answer, asked for in ``ReplyForm``; one that isn't the form is plain words. A form that had
+        to be mended, and a feeling that was asked for and isn't there (the face stays at rest), are said once."""
+        answer = read_answer(text)
+        inbound_id = state.get("inbound_id", "")
+        if answer.mended:
+            log.warning("⚠️ Reply: its form was broken — its words were read out of it", inbound_id=inbound_id,
+                        chars=len(answer.words))
+        if answer.words and answer.expression is None and state.get("feelings"):
             log.warning(
                 "⚠️ Reply: no feeling read from its answer — it goes with no expression",
-                inbound_id=state.get("inbound_id", ""),
-                form_read=words is not text,  # False: plain words; True: the form, with no feeling of the list
+                inbound_id=inbound_id,
+                form_read=answer.in_form,  # False: plain words; True: the form, with no feeling of the list
             )
-        return words, expression
+        return answer
 
     @graph_logged(captures={"usage", "decision"}, on_error="degrade")
     async def memory_ingest_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
@@ -411,7 +426,8 @@ class MemoryNodes(NodeGroup):
         """
         reply_text = state.get("reply_text") or ""
         reply_id = state.get("reply_id") or ""
-        if not reply_text or not reply_id:
+        # An emoji alone answers the message too: the exchange is kept, with no reply to add to it
+        if (not reply_text or not reply_id) and not state.get("emoji_alone"):
             observe(decision=("skipped", "no_reply"), output="stored: 0; no reply")
             return {}
         pending = after_turn.get()
@@ -423,8 +439,9 @@ class MemoryNodes(NodeGroup):
         # this step's ledger place (the task copies the context), so Graphiti's rows still nest under it; its outcome
         # is its log line, as no stream reads its events once the run has ended.
         observe(decision=("stored", "after_turn"), output="stored after the turn")
+        # The turn's clock has ended by then: the graph's calls take no share of it (backups.off_the_clock)
         pending.append(tasks.keep(
-            self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id),
+            off_the_clock(self._store_turn_memory(dict(state), _no_stream, reply_text, reply_id)),
             name=f"memory-after-turn-{state.get('inbound_id', '')}",
         ))
         return {}

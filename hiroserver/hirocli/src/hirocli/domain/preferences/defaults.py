@@ -45,6 +45,7 @@ def pref_field(
     embedding_profile_ref: bool = False,
     rerank_profile_ref: bool = False,
     decision_profile_ref: bool = False,
+    listen_profile_ref: bool = False,
     **field_kwargs: Any,
 ) -> Any:
     """``Field(...)`` for a preference with the admin-UI ``json_schema_extra`` metadata named.
@@ -53,7 +54,8 @@ def pref_field(
     is an ``ai.profiles`` id (one of Hiro's jobs, see ``jobs.JOB_PRESETS``) and ``voice_profile_ref=True``
     one whose value is a ``voice.profiles`` id; ``embedding_profile_ref`` / ``rerank_profile_ref`` one whose
     value is an ``embedding.profiles`` / ``rerank.profiles`` id (Hiro's searching uses), and ``decision_profile_ref``
-    one whose value is a ``decision.profiles`` id (the feeling picker). The root validator finds them by the marker
+    one whose value is a ``decision.profiles`` id (the feeling picker), ``listen_profile_ref`` one whose value is a
+    ``listen.profiles`` id (hearing voice messages). The root validator finds them by the marker
     (``iter_profile_refs``) and checks the profile exists, and the markers ARE copied into the admin
     field map (``preferences_schema._META_KEYS``) so the admin renders a profile picker for them.
     """
@@ -80,11 +82,14 @@ def pref_field(
         extra["rerank_profile_ref"] = True
     if decision_profile_ref:
         extra["decision_profile_ref"] = True
+    if listen_profile_ref:
+        extra["listen_profile_ref"] = True
     return Field(json_schema_extra=extra, **field_kwargs)
 
 
 ProfileRefMarker = Literal[
-    "ai_profile_ref", "voice_profile_ref", "embedding_profile_ref", "rerank_profile_ref", "decision_profile_ref"
+    "ai_profile_ref", "voice_profile_ref", "embedding_profile_ref", "rerank_profile_ref", "decision_profile_ref",
+    "listen_profile_ref",
 ]
 
 
@@ -178,8 +183,7 @@ class ModelTuning(BaseModel):
 # (``models_ai.PlanPrice``), so every limit reads in real dollars.
 DAILY_LIMIT_DEFAULT = 1.0
 
-# The kinds of profile with a daily limit, and the calls of each its limit reads (``ai_calls.kind``). Speech to text
-# has one model and one limit (``llm.stt_max_cost_day``); its calls are counted under LISTEN_PROFILE_ID.
+# The kinds of profile with a daily limit, and the calls of each its limit reads (``ai_calls.kind``).
 PROFILE_CALL_KINDS: dict[str, tuple[str, ...]] = {
     "ai": ("question",),
     "voice": ("speech",),
@@ -189,7 +193,9 @@ PROFILE_CALL_KINDS: dict[str, tuple[str, ...]] = {
     "image": ("image",),
     "listen": ("transcription",),
 }
+# The first transcription profile's id: speech to text's calls were counted under it before it had profiles.
 LISTEN_PROFILE_ID = "listen"
+LISTEN_LABEL = "Transcription"
 
 
 def daily_limit_field() -> Any:

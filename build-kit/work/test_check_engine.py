@@ -68,3 +68,52 @@ def test_a_left_out_folder_does_not_start_the_part(tmp_path):
     out = check(app)
     assert "started: frontend: leaves memory out" in out
     assert "started: frontend: reads all" in out
+
+
+def test_what_passed_is_asked_of_commits_in_any_checkout(tmp_path):
+    """The deploy's question (--passed): a task's check ran in its environment's checkout, and env0 is asked."""
+    core, app, env = tmp_path / "hiroleague", tmp_path / "app", tmp_path / "env"
+    (core / "build-kit").mkdir(parents=True)
+    shutil.copy(ENGINE, core / "build-kit" / "check-engine.sh")
+    write(core / "ui-kit/src/lib/ui/a.ts", "a")
+    write(core / "ui-kit/scripts/s.js", "s")
+    write(app / "frontend/x.txt", "x")
+    write(app / "scripts/check.sh", CHECK_SH)
+    for repo in (core, app):
+        sh("git", "init", "-q", cwd=repo)
+        commit_all(repo)
+    env.mkdir()
+    for repo in (core, app):
+        sh("git", "worktree", "add", "-q", "-b", "task", str(env / repo.name), cwd=repo)
+
+    def head(repo: Path) -> str:
+        return sh("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+
+    def said(app_commit: str, core_commit: str) -> list[str]:
+        bash = hw.bash() if sys.platform == "win32" else "bash"
+        out = sh(bash, "scripts/check.sh", f"--passed={app_commit}:{core_commit}", cwd=app)
+        assert out.returncode == 0, out.stdout + out.stderr
+        return [line.split("\t")[0] for line in out.stdout.splitlines()]
+
+    # Nothing ran yet, though main's own origin or files could look unchanged: no record is no
+    assert said(head(app), head(core)) == ["not passed", "not passed"]
+
+    write(env / "app/frontend/x.txt", "the task's change")
+    commit_all(env / "app")
+    assert "all passed" in check(env / "app")
+    passed = head(env / "app")
+    assert said(passed, head(core)) == ["passed", "passed"]
+
+    # What a release adds is read by no part; the code from before the task never passed
+    write(env / "app/CHANGELOG.md", "a release")
+    commit_all(env / "app")
+    assert said(head(env / "app"), head(core)) == ["passed", "passed"]
+    assert said(head(app), head(core)) == ["not passed", "not passed"]
+
+    # Another task's work beside it, then another core: neither combination was checked
+    write(env / "app/frontend/y.txt", "another task's")
+    commit_all(env / "app")
+    assert said(head(env / "app"), head(core)) == ["not passed", "not passed"]
+    write(core / "ui-kit/src/lib/ui/a.ts", "another kit")
+    commit_all(core)
+    assert said(passed, head(core)) == ["not passed", "not passed"]

@@ -128,7 +128,7 @@ from ..domain.extensions import (
     rekey_paired_extension,
     touch_paired_extension,
 )
-from .comm_log import LOG_IN, LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_kind, routing_requests_voice_reply
+from .comm_log import LOG_IN, LOG_OUT, REPLY_TO_PEER_KEY, comm_extras, comm_kind
 from .envelope_factory import EnvelopeFactory
 from .extension_starter import ExtensionStarter
 from .outbound_sink import NOT_CONNECTED, NOT_SENT, REFUSED, TAKEN, UNSURE
@@ -1241,18 +1241,11 @@ class ExtensionManager:
 
 
 def _log_received(channel: str, device: str, um: UnifiedMessage) -> None:
-    """The line for a relayed frame coming in: who, what kind, and (for a message) whether a voice reply is asked."""
-    vr_suffix = ""
-    vr_extras: dict[str, Any] = {}
-    if um.message_type == MESSAGE_TYPE_MESSAGE:
-        vr_on = routing_requests_voice_reply(um.routing.metadata)
-        vr_suffix = " · voice_reply=yes" if vr_on else " · voice_reply=no"
-        vr_extras["voice_reply_requested"] = vr_on
+    """The line for a relayed frame coming in: who, and what kind."""
     sd, smid, smeth, stpv, stcl, stsub = unified_message_log_scope(um, direction="inbound")
     with log_scope(device_id=sd, msg_id=smid, method=smeth, text_preview=stpv, traffic_class=stcl,
                    traffic_subclass=stsub):
-        log.info(f"{LOG_IN} Received — {device} · {comm_kind(um)}{vr_suffix}", **comm_extras(um, channel=channel,
-                                                                                              **vr_extras))
+        log.info(f"{LOG_IN} Received — {device} · {comm_kind(um)}", **comm_extras(um, channel=channel))
 
 
 def _log_sent(channel: str, message: dict[str, Any], device_label: Callable[[str], str]) -> None:

@@ -1,4 +1,4 @@
-"""Settings → Agent → Tools: the web search's own key (Hiro Harness, "The web"). It is optional; an answer says whether
+"""Settings → Skills and tools: the web search's own key (Hiro Harness, "The web"). It is optional; an answer says whether
 there is one and never the key; whoever may not open Settings neither reads nor changes it; and it counts among no AI
 provider."""
 

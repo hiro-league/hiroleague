@@ -16,6 +16,12 @@ export function problemLine(problem: Problem, now?: number): string {
   return [problem.source, since, problem.fix].filter(Boolean).join(' · ');
 }
 
+/** The line under a warning's title on a chat page: since when, why and what helps. */
+export function warningLine(problem: Problem, now?: number): string {
+  const since = problem.since ? `Since ${dateTime(problem.since, { now })}.` : '';
+  return [since, problem.fix].filter(Boolean).join(' ');
+}
+
 /** Where a problem is dealt with: a page of the admin, or the app's own page on its site (undefined while its address
  * isn't known). */
 export function hrefOf(problem: Problem, apps: Pick<AppTile, 'extension' | 'url'>[], base: string): string | undefined {

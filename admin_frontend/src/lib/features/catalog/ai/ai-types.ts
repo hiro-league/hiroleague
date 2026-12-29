@@ -43,6 +43,8 @@ export type AiProfileBudget = {
   perHour: number | null;
   /** Questions worked on together, 1 or more. */
   atOnce: number;
+  /** Tell the owner when the daily limit is close. */
+  warnNearLimit: boolean;
 };
 
 export type AiProfileUsage = {

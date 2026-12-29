@@ -21,7 +21,8 @@ export function profileFromRow(row: AiProfileRow): AiProfile {
     budget: {
       costPerDay: row.budget.max_cost_day,
       perHour: row.budget.max_per_hour,
-      atOnce: row.budget.at_once
+      atOnce: row.budget.at_once,
+      warnNearLimit: row.budget.warn_near_limit
     },
     fallbackId: row.fallback,
     usage: { todayAsks: row.today.asks, todayCost: row.today.cost, thisHour: row.today.this_hour },
@@ -65,6 +66,7 @@ export function profileToPrefs(profile: AiProfile): AiProfilePrefs {
     max_cost_day: profile.budget.costPerDay ?? DAILY_LIMIT_DEFAULT,
     max_per_hour: positiveOrNull(profile.budget.perHour) === null ? null : Math.round(profile.budget.perHour ?? 0),
     at_once: Math.max(1, Math.round(profile.budget.atOnce || 1)),
+    warn_near_limit: profile.budget.warnNearLimit,
     fallback: profile.fallbackId || null,
     // Phase 7b step 5: a job's default profile stays one when edited (its Restore default needs it).
     preset: profile.preset ?? null

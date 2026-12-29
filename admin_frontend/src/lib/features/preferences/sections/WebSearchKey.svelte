@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Settings → Agent → Tools: the key of the owner's own web search (Tavily), optional: without one Hiro searches with
+   * Settings → Skills and tools: the key of the owner's own web search (Tavily), optional: without one Hiro searches with
    * the free services. It is a secret, kept with the AI providers' keys: saved and removed at once, not with the page's
    * Save, and never shown again.
    */

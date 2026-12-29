@@ -12,22 +12,23 @@
   import { chatOverlay } from '$lib/features/chat-channels/overlay/chat-overlay-store.svelte';
   import { getChatEngine } from '$lib/features/chat-channels/state/chat-engine-singleton.svelte';
   import FaceSpot from '$lib/features/chat-channels/face/FaceSpot.svelte';
+  import VoiceStop from '$lib/features/chat-channels/face/VoiceStop.svelte';
   import { faceDock } from '$lib/features/chat-channels/face/face-dock.svelte';
   import { knowledgeEventStream } from '$lib/features/knowledge/shared/knowledge-event-stream.svelte';
   import { liveStatus, type WorkspaceStatusState } from '$lib/live/status.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { cn } from '$kit/utils';
   import StatusDot, { type DotTone } from '$kit/ui/status-dot.svelte';
-  import { can } from '$kit/state/pages';
+  import { pageAllowed } from '$kit/state/pages';
   import { who } from '$kit/state/who.svelte';
   import { APP } from '$lib/app/app';
   import { pageName } from '$kit/components/page-name';
 
   const chatEngine = getChatEngine();
   // Permissions phase 2: writing to Hiro from the admin stays the owner's until a turn is its writer's (phase 3);
-  // Settings needs its feature
+  // Settings needs one of its features (its tabs' own rights)
   const showChat = $derived(!!who.me?.owner);
-  const showSettings = $derived(can(who.me, 'settings'));
+  const showSettings = $derived(pageAllowed(who.me, '/preferences'));
   // Permissions phase 8: how many apps wait for the owner's approval (the owner's alone), read every 30 s
   const waiting = new Resource(
     async (signal) =>
@@ -71,6 +72,7 @@
 <!-- min-h-16: the admin's pages pin their sticky headers 4rem from the top (`top-16`), the height this bar had
      in AdminShell; it keeps that height here so they still meet it. -->
 <div class="flex min-h-16 flex-1 items-center justify-end gap-2">
+  <VoiceStop faceShown={chatEngine.selectedCharacterId === 'hiro'} />
   {#if faceDock.mode === 'small' && chatEngine.selectedCharacterId === 'hiro'}
     <!-- mockup (Hiro Row 1 - Body): Hiro's face made small, still live; a click pops it back up, floating. -->
     <button

@@ -240,6 +240,8 @@ class LedgerSink:
                     "input_tokens": accumulator.input_tokens or "",
                     "output_tokens": accumulator.output_tokens or "",
                     "cached_input_tokens": accumulator.cached_input_tokens or "",
+                    "cache_write_5m_tokens": accumulator.cache_write_5m_tokens or "",
+                    "cache_write_1h_tokens": accumulator.cache_write_1h_tokens or "",
                     "reasoning_tokens": accumulator.reasoning_tokens or "",
                     "tts_chars": accumulator.tts_chars or "",
                     "tts_text_tokens": accumulator.tts_text_tokens or "",

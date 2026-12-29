@@ -1,7 +1,7 @@
 """Voice routes (Phase 7b) — the Catalog's Voice profiles tab over the voice tools (tools/voice.py).
 
 Profiles are created, changed and deleted through the preferences API (``voice.profiles.<id>``, like
-``ai.profiles``); these routes read them, list Gemini's voices, design / add / delete our own, Try a
+``ai.profiles``); these routes read them, list a provider's voices, design / add / delete our own at Google, Try a
 profile, manage ``voice.uses`` and read the clip cache. ``/voice/sounds`` gives the sounds of words for Hiro's mouth
 on the chat (Hiro Row 1 - Body, phase 3). Audio comes back as OGG: a voice's sample, and a
 Try it take (to play or download); a take can also be sent to a family member as a WhatsApp voice note.
@@ -29,7 +29,9 @@ from hirocli.services.voice.sounds import SoundsError
 from hirocli.tools.voice import (
     VoiceAddTool,
     VoiceCatalogTool,
+    VoiceClipAddTool,
     VoiceClipCacheTool,
+    VoiceClipDeleteTool,
     VoiceDeleteTool,
     VoiceDesignTool,
     VoiceProfilesListTool,
@@ -62,6 +64,17 @@ class VoiceSoundsAnswer(BaseModel):
 
 class VoiceIdBody(BaseModel):
     voice_id: str
+
+
+class VoiceClipBody(BaseModel):
+    name: str = Field(max_length=200)
+    words: str = Field(default="", max_length=4000)
+    clip_b64: str = Field(max_length=14_000_000)  # a sound file of about 10 MB
+
+
+class VoiceDone(BaseModel):
+    voice_id: str
+    done: bool
 
 
 class VoiceTryBody(BaseModel):
@@ -105,6 +118,7 @@ async def voice_catalog(workspace_id: WorkspaceIdDep) -> Any:
 @voice_router.get("/voice/voices")
 async def voice_voices(
     workspace_id: WorkspaceIdDep,
+    provider: str = "google",
     source: str | None = None,
     language: str | None = None,
     gender: str | None = None,
@@ -114,7 +128,8 @@ async def voice_voices(
 ) -> Any:
     try:
         result = await VoiceVoicesTool().execute_async(
-            source=source, language=language, gender=gender, q=q, limit=limit, refresh=refresh, workspace=workspace_id
+            provider=provider, source=source, language=language, gender=gender, q=q, limit=limit, refresh=refresh,
+            workspace=workspace_id,
         )
         return _ok(asdict(result))
     except _ERRORS as exc:
@@ -122,12 +137,12 @@ async def voice_voices(
 
 
 @voice_router.get("/voice/voices/{voice_id}/sample")
-async def voice_sample(voice_id: str, workspace_id: WorkspaceIdDep) -> Response:
+async def voice_sample(voice_id: str, workspace_id: WorkspaceIdDep, provider: str = "google") -> Response:
     path = _workspace_path(workspace_id)
     if path is None:
         return Response(status_code=404)
     try:
-        ogg, _paid = await sample(path, voice_id)
+        ogg, _paid = await sample(path, voice_id, provider)
     except VoiceError as exc:
         return Response(exc.message, status_code=exc.status, media_type="text/plain")
     # A sample just paid for (``paid``) is counted by the AI gate where it is spoken (engine.sample).
@@ -158,6 +173,24 @@ async def voice_add(body: VoiceIdBody, workspace_id: WorkspaceIdDep) -> Any:
 async def voice_delete(voice_id: str, workspace_id: WorkspaceIdDep) -> Any:
     try:
         return _ok(asdict(await VoiceDeleteTool().execute_async(voice_id=voice_id, workspace=workspace_id)))
+    except _ERRORS as exc:
+        return _failure(exc)
+
+
+@voice_router.post("/voice/saved-clips", response_model=VoiceDone)
+async def voice_clip_add(body: VoiceClipBody, workspace_id: WorkspaceIdDep) -> Any:
+    """Keep a clip as a voice for the home's own speech server."""
+    try:
+        return _ok(asdict(await run_in_threadpool(
+            VoiceClipAddTool().execute, name=body.name, words=body.words, clip_b64=body.clip_b64, workspace=workspace_id)))
+    except _ERRORS as exc:
+        return _failure(exc)
+
+
+@voice_router.delete("/voice/saved-clips/{voice_id}", response_model=VoiceDone)
+async def voice_clip_delete(voice_id: str, workspace_id: WorkspaceIdDep) -> Any:
+    try:
+        return _ok(asdict(await run_in_threadpool(VoiceClipDeleteTool().execute, voice_id=voice_id, workspace=workspace_id)))
     except _ERRORS as exc:
         return _failure(exc)
 

@@ -26,9 +26,9 @@ describe('preferences-edits-policy', () => {
 
   it('coerces nullable model and string leaves', () => {
     const modelMeta: PreferenceFieldMeta = {
-      path: 'llm.default_stt',
+      path: 'llm.default_image_gen',
       nullable: true,
-      model_kind: 'stt',
+      model_kind: 'image_gen',
       type: 'string'
     };
     expect(coercePreferenceLeafValue(modelMeta, '')).toBeNull();

@@ -15,7 +15,13 @@ from hirocli.admin.features.chat_channels.service import ChatChannelsService
 from hirocli.admin_svelte.deps import WorkspaceIdDep
 from hirocli.admin_svelte.photo_decode import _decode_photo_data_url
 from hirocli.admin_svelte.result_payload import _api_data, _api_list, api_failure
-from hirocli.admin_svelte.schemas import ChatChannelMessageSendRequest, ChatChannelPhotoUploadRequest, ChatChannelSaveRequest
+from hirocli.admin_svelte.schemas import (
+    ChatChannelMessageSendRequest,
+    ChatChannelPhotoUploadRequest,
+    ChatChannelSaveRequest,
+    MessageEmojiRequest,
+    MessageEmojisAnswer,
+)
 
 chat_channels_router = APIRouter()
 
@@ -23,10 +29,9 @@ _MAX_MESSAGE_PK_RESYNC = 16
 
 
 @chat_channels_router.get("/chat-channels")
-async def list_chat_channels(workspace_id: WorkspaceIdDep) -> Any:
+async def list_chat_channels(workspace_id: WorkspaceIdDep, request: Request) -> Any:
     result = await run_in_threadpool(
-        ChatChannelsService().list_channels,
-        workspace_id,
+        partial(ChatChannelsService().list_channels, workspace_id, person_id=request.state.admin_person.person_id)
     )
     return _api_list(result)
 
@@ -117,9 +122,37 @@ async def send_chat_channel_message(
             audio_base64=body.audio_base64,
             audio_mime_type=body.audio_mime_type,
             audio_duration_ms=body.audio_duration_ms,
-            request_voice_reply=body.request_voice_reply,
             use_knowledge=body.use_knowledge,
             disable_tools=body.disable_tools,
+            reply_to=body.reply_to,
+        )
+    )
+    return _api_data(result)
+
+
+@chat_channels_router.put("/chat-channels/{channel_id}/messages/by-external/{external_message_id}/emoji",
+                          response_model=MessageEmojisAnswer, response_model_exclude_none=True)
+async def put_message_emoji(
+    channel_id: int,
+    external_message_id: str,
+    body: MessageEmojiRequest,
+    workspace_id: WorkspaceIdDep,
+    request: Request,
+) -> Any:
+    """``message_react`` on the live server, as the signed-in person: held to the same rule as sending a message."""
+    from hirocli.domain.talkers import is_owner
+
+    person = request.state.admin_person
+    result = await run_in_threadpool(
+        partial(
+            ChatChannelsService().put_emoji,
+            workspace_id,
+            channel_id,
+            external_message_id,
+            body.emoji,
+            person_id=person.person_id,
+            owner=is_owner(person),
+            server=getattr(request.app.state, "ctx", None),
         )
     )
     return _api_data(result)

@@ -35,8 +35,9 @@ from ..domain.extensions import (
     remove_paired_extension,
     start_extension_pairing,
 )
-from ..domain.people import drop_source_rights
+from ..domain.people import OWNER_ROLE, drop_source_rights, get_person
 from ..domain import approvals, core_version, installs, sign_ins
+from ..domain import home_assistant_sign_in as ha_sign_in
 from ..domain.site_names import list_claims, release
 from ..runtime import stories
 from ..domain.workspace import resolve_workspace
@@ -96,6 +97,15 @@ class ExtensionAddResult:
     address: str
     # A code that pairs one paired app again: its name ("" = a code for a new app)
     pairs_again: str = ""
+
+
+@dataclass
+class ExtensionSignInResult:
+    app: str  # the app's title
+    person: str
+    code: str  # works once, in that app, for a minute
+    url: str  # the app's own address that redeems it, as a browser is sent back to it
+    seconds: int
 
 
 @dataclass
@@ -164,6 +174,55 @@ class ExtensionAddTool(Tool):
             expires_at=session.expires_at.isoformat().replace("+00:00", "Z"),
             address=extension_address(config),
         )
+
+
+class ExtensionSignInTool(Tool):
+    """How a program on the owner's machine signs in to an app: the browser's sign-in code, made for an account that
+    is kept for programs. The app redeems it as it does a browser's, so it knows no second way in."""
+
+    surfaces = frozenset({"cli", "http"})
+    # The codes are in the running server's memory
+    runtime = True
+    name = "extension_sign_in"
+    description = (
+        "Make a one-time code that signs a program in to an app, as an account of the family list that has no "
+        "password and isn't an owner"
+    )
+    params = {
+        "extension": ToolParam(str, "The app: its name (home, study) or its extension ID"),
+        "person": ToolParam(str, "The account the program uses: id or name"),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def attach_runtime(self, ctx: Any) -> None:
+        self._runtime = ctx
+
+    def execute(self, extension: str, person: str, workspace: str | None = None) -> ExtensionSignInResult:
+        from hiro_channel_sdk.constants import AUTH_CODE_SECONDS
+
+        from ..runtime.sign_in_for_extensions import CODES, back_url, site_open_to
+        from .people import find_person
+
+        workspace_path = _resolve_path(workspace)
+        manager = live_extension_manager(getattr(self, "_runtime", None), workspace_path)
+        if manager is None:
+            raise ValueError("Hiro isn't running: a sign-in code is made by the running Hiro.")
+        account = get_person(workspace_path, find_person(workspace_path, person))
+        if account is None:
+            raise ValueError(f"Nobody called {person} is in the family list.")
+        # A code is a whole sign-in, so nobody at this machine gets one as a person who signs in by themselves
+        by_home_assistant = any(login.person_id == account.person_id for login in ha_sign_in.logins(workspace_path))
+        if account.sign_in or by_home_assistant or OWNER_ROLE in account.role_ids:
+            log.warning(f"⚠️ Sign-in code refused — {account.name} signs in by themselves", extension=extension)
+            raise ValueError(
+                f"{account.name} signs in by themselves: a program signs in as an account of its own, with no "
+                "password and without the Owner role."
+            )
+        site = site_open_to(manager, workspace_path, account, extension)
+        code = CODES.make_code(site.extension_id, account.person_id)
+        log.info(f"⬆️ Sign-in code for a program — {account.name} · {site.title}", url=site.url)
+        return ExtensionSignInResult(
+            app=site.title, person=account.name, code=code, url=back_url(site, code, "/"), seconds=AUTH_CODE_SECONDS)
 
 
 class ExtensionPairAgainTool(Tool):

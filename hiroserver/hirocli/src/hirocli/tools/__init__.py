@@ -35,6 +35,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ConversationChannelListTool": ".conversation",
     "ConversationChannelUpdateTool": ".conversation",
     "MessageHistoryTool": ".conversation",
+    "MessageReactTool": ".conversation",
     "MessageSendTool": ".conversation",
     # logs
     "LogProblemsTool": ".logs",
@@ -53,6 +54,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ProviderRemoveTool": ".provider",
     "ProviderSetEndpointTool": ".provider",
     "ProviderCheckEndpointTool": ".provider",
+    "ProviderCheckKeyTool": ".provider",
+    "ProviderEnvKeysTool": ".provider",
+    "ProviderEnvKeysAddTool": ".provider",
     # character
     "CharacterCreateTool": ".character",
     "CharacterDeleteTool": ".character",
@@ -84,7 +88,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     # Voices (Phase 7b)
     "VoiceAddTool": ".voice",
     "VoiceCatalogTool": ".voice",
+    "VoiceClipAddTool": ".voice",
     "VoiceClipCacheTool": ".voice",
+    "VoiceClipDeleteTool": ".voice",
     "VoiceDeleteTool": ".voice",
     "VoiceDesignTool": ".voice",
     "VoiceProfilesListTool": ".voice",
@@ -117,6 +123,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ExtensionApprovalTool": ".extension",
     "ExtensionApproveTool": ".extension",
     "ExtensionPairAgainTool": ".extension",
+    "ExtensionSignInTool": ".extension",
     "ExtensionStateTool": ".extension_state",
     # an app installed, started, stopped and removed by the core (Installing apps, phase 5)
     "ExtensionInstallSheetTool": ".extension_install",
@@ -146,6 +153,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "ReminderKeepTool": ".reminders",
     "ReminderFindTool": ".reminders",
     "ReminderListTool": ".reminders",
+    "ReminderMarkTool": ".reminders",
     "ReminderEditTool": ".reminders",
     # skills (Hiro Row 1 - Mind B)
     "SkillReadTool": ".skills",
@@ -174,6 +182,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "OwnerSignInTool": ".people",
     "PeopleListTool": ".people",
     "PersonAddTool": ".people",
+    "PersonPhotoRemoveTool": ".people",
+    "PersonPhotoTool": ".people",
     "PersonRemoveTool": ".people",
     "PersonSignInRemoveTool": ".people",
     "PersonSignInTool": ".people",
@@ -303,7 +313,9 @@ def all_tools() -> list[Tool]:
     from .voice import (
         VoiceAddTool,
         VoiceCatalogTool,
+        VoiceClipAddTool,
         VoiceClipCacheTool,
+        VoiceClipDeleteTool,
         VoiceDeleteTool,
         VoiceDesignTool,
         VoiceProfilesListTool,
@@ -341,6 +353,7 @@ def all_tools() -> list[Tool]:
         ConversationChannelListTool,
         ConversationChannelUpdateTool,
         MessageHistoryTool,
+        MessageReactTool,
         MessageSendTool,
     )
     from .device import DeviceAddTool, DeviceAssignTool, DeviceListTool, DeviceRevokeTool
@@ -352,6 +365,7 @@ def all_tools() -> list[Tool]:
         ExtensionApprovalTool,
         ExtensionApproveTool,
         ExtensionPairAgainTool,
+        ExtensionSignInTool,
         ExtensionRemoveTool,
     )
     from .extension_install import (
@@ -375,6 +389,7 @@ def all_tools() -> list[Tool]:
         ReminderEditTool,
         ReminderFindTool,
         ReminderListTool,
+        ReminderMarkTool,
     )
     from .mind_events import (
         MindEventsTool,
@@ -401,6 +416,8 @@ def all_tools() -> list[Tool]:
         OwnerSignInTool,
         PeopleListTool,
         PersonAddTool,
+        PersonPhotoRemoveTool,
+        PersonPhotoTool,
         PersonRemoveTool,
         PersonSignInRemoveTool,
         PersonSignInTool,
@@ -457,6 +474,9 @@ def all_tools() -> list[Tool]:
         AvailableModelsListTool,
         ProviderAddApiKeyTool,
         ProviderCheckEndpointTool,
+        ProviderCheckKeyTool,
+        ProviderEnvKeysAddTool,
+        ProviderEnvKeysTool,
         ProviderListConfiguredTool,
         ProviderRemoveTool,
         ProviderSetEndpointTool,
@@ -504,6 +524,7 @@ def all_tools() -> list[Tool]:
         ExtensionListTool(),
         ExtensionRemoveTool(),
         ExtensionPairAgainTool(),
+        ExtensionSignInTool(),
         ExtensionAddressTool(),
         ExtensionNamesTool(),
         ExtensionApprovalTool(),
@@ -535,7 +556,9 @@ def all_tools() -> list[Tool]:
         AiUsageImportHomeHiroTool(),
         VoiceAddTool(),
         VoiceCatalogTool(),
+        VoiceClipAddTool(),
         VoiceClipCacheTool(),
+        VoiceClipDeleteTool(),
         VoiceDeleteTool(),
         VoiceDesignTool(),
         VoiceProfilesListTool(),
@@ -562,6 +585,7 @@ def all_tools() -> list[Tool]:
         ReminderKeepTool(),
         ReminderFindTool(),
         ReminderListTool(),
+        ReminderMarkTool(),
         ReminderEditTool(),
         SkillReadTool(),
         SkillLeaveTool(),
@@ -586,6 +610,8 @@ def all_tools() -> list[Tool]:
         OwnerSignInTool(),
         PeopleListTool(),
         PersonAddTool(),
+        PersonPhotoRemoveTool(),
+        PersonPhotoTool(),
         PersonRemoveTool(),
         PersonSignInRemoveTool(),
         PersonSignInTool(),
@@ -614,6 +640,7 @@ def all_tools() -> list[Tool]:
         ConversationChannelClearMessagesTool(),
         ConversationChannelGetTool(),
         MessageHistoryTool(),
+        MessageReactTool(),
         MessageSendTool(),
         WorkspaceListTool(),
         WorkspaceCreateTool(),
@@ -683,6 +710,9 @@ def all_tools() -> list[Tool]:
         ProviderRemoveTool(),
         ProviderSetEndpointTool(),
         ProviderCheckEndpointTool(),
+        ProviderCheckKeyTool(),
+        ProviderEnvKeysTool(),
+        ProviderEnvKeysAddTool(),
         ProviderListConfiguredTool(),
         AvailableModelsListTool(),
     ]
@@ -717,6 +747,7 @@ if TYPE_CHECKING:  # pragma: no cover
         ConversationChannelListTool,
         ConversationChannelUpdateTool,
         MessageHistoryTool,
+        MessageReactTool,
         MessageSendTool,
     )
     from .device import (  # noqa: F401
@@ -733,6 +764,7 @@ if TYPE_CHECKING:  # pragma: no cover
         ExtensionApprovalTool,
         ExtensionApproveTool,
         ExtensionPairAgainTool,
+        ExtensionSignInTool,
         ExtensionRemoveTool,
     )
     from .extension_install import (  # noqa: F401
@@ -761,11 +793,14 @@ if TYPE_CHECKING:  # pragma: no cover
         ReminderEditTool,
         ReminderFindTool,
         ReminderListTool,
+        ReminderMarkTool,
     )
     from .people import (  # noqa: F401
         OwnerSignInTool,
         PeopleListTool,
         PersonAddTool,
+        PersonPhotoRemoveTool,
+        PersonPhotoTool,
         PersonRemoveTool,
         PersonSignInRemoveTool,
         PersonSignInTool,
@@ -822,6 +857,9 @@ if TYPE_CHECKING:  # pragma: no cover
         AvailableModelsListTool,
         ProviderAddApiKeyTool,
         ProviderCheckEndpointTool,
+        ProviderCheckKeyTool,
+        ProviderEnvKeysAddTool,
+        ProviderEnvKeysTool,
         ProviderListConfiguredTool,
         ProviderRemoveTool,
         ProviderSetEndpointTool,

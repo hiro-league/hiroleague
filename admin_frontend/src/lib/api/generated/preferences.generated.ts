@@ -3,7 +3,7 @@
 
 export type Version = number;
 /**
- * The AI profile Hiro chats with. A character's own AI profiles come first.
+ * The AI profile Hiro chats with.
  */
 export type HiroSChat = string | null;
 /**
@@ -14,11 +14,24 @@ export type DefaultProfile = string | null;
  * The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.
  */
 export type ReadingPictures = string | null;
-export type DefaultSpeechToTextModel = string | null;
 /**
- * What listening to voice messages may spend a day; past it they aren't heard until midnight.
+ * Turns the voice messages you send Hiro into text. Empty = voice messages aren't heard.
  */
-export type SpeechToTextDailyLimitUSD = number;
+export type TranscriptionProfile = string | null;
+/**
+ * Hiro's name, the people's and the apps'. A name taken out is not sent.
+ */
+export type NamesHiroKnows = string[];
+/**
+ * Words that come up in voice messages: places, brands, nicknames.
+ *
+ * @maxItems 300
+ */
+export type YourWords = string[];
+/**
+ * Anything else that helps the model hear you well.
+ */
+export type FreeText = string;
 /**
  * How long idle HTTPS connections to model providers (OpenAI, DeepSeek) are kept warm before closing. Larger avoids a TLS handshake on the first call of each chat turn (~1s). Effective ceiling is the provider's own idle timeout (~60-240s). Takes effect on server restart.
  */
@@ -42,7 +55,7 @@ export type YourName = string;
 export type RecallMemoriesBeforeEachReply = boolean;
 export type SaveMemoriesAfterEachReply = boolean;
 /**
- * Conversation turns (user+agent exchanges) accumulated into one memory episode before extraction. 1 = ingest every turn; higher batches more turns into a richer episode.
+ * How many turns (a person's message and Hiro's reply) one memory save waits for and reads. It also sees about 24 turns before them, only to know who or what they refer to. 1 = save after every turn.
  */
 export type TurnsPerMemoryBatch = number;
 /**
@@ -259,7 +272,7 @@ export type LargeNodeTypeWarningThreshold = number;
 export type ChatInstructions = string;
 export type Manners = string;
 /**
- * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.
+ * How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. While you keep writing, with pauses under 5 minutes, the reply's grow to twice as many before they are cut back. Tool steps don't count, and whole exchanges are kept.
  */
 export type ConversationMessagesKept = number;
 export type CiteKnowledgeSourcesInChatReplies = boolean;
@@ -335,7 +348,7 @@ export type NightStarts = string;
  */
 export type DueRemindersInTheCharacterSWords = boolean;
 /**
- * How often Hiro wakes for each person to decide whether to start a conversation, in minutes.
+ * How often Hiro wakes for each person to decide whether to start a conversation, in minutes. Under 1 hour, Claude can reuse the last wake, which costs less.
  */
 export type WakeFrequency = number;
 /**
@@ -387,6 +400,10 @@ export type KeepConversationTextInLogsAndDiagnostics = boolean;
  * Past it, the oldest days of every part's logs are deleted first. Today's are always kept.
  */
 export type LogsFolderSizeLimitMB = number;
+/**
+ * Each AI call's prompt, answer and steps go to your own LangSmith account.
+ */
+export type SendAITracesToLangSmith = boolean;
 export type Label1 = string;
 export type Locked1 = boolean;
 export type Model = string | null;
@@ -419,6 +436,7 @@ export type Instructions = string;
  * USD a day; its calls stop until midnight once it is spent
  */
 export type DailyLimitUSD1 = number;
+export type WarnWhenTheDailyLimitIsClose = boolean;
 /**
  * Asks an hour (plan and local models)
  */
@@ -436,14 +454,24 @@ export type Model2 = string;
 export type Voice1 = string;
 export type VoiceLabel = string;
 export type Style = string;
+export type Prompt1 = string;
+export type Fallback1 = string | null;
 /**
  * USD a day; its calls stop until midnight once it is spent
  */
 export type DailyLimitUSD2 = number;
 /**
- * The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.
+ * The voice profile Hiro speaks its voice replies with. Empty = no voice replies.
  */
 export type HiroSVoice = string | null;
+/**
+ * Same as the message, text, voice, both, or random. A person's own choice comes first.
+ */
+export type HiroRepliesWith = "same" | "text" | "voice" | "both" | "random";
+/**
+ * Silent, one laugh for the laughing ones, or handed to the voice as written.
+ */
+export type EmojisInVoice = "silent" | "laugh" | "written";
 /**
  * Clips Hiro and the extensions had spoken, kept so the same words in the same voice are not paid for again. Once full, the oldest go first. 0 keeps none.
  */
@@ -515,6 +543,150 @@ export type ReplyAction = boolean;
  * A WhatsApp message whose feeling is at least this strong (0 to 1; 0.75 is strongly) is followed by a picture of Hiro's face. Never for neutral, nor the same face to a chat twice within an hour.
  */
 export type WhatsAppFaceFromStrength = number;
+export type Name4 = string;
+export type Model6 = string;
+/**
+ * The languages spoken in voice messages.
+ *
+ * @maxItems 20
+ */
+export type Languages =
+  | []
+  | [string]
+  | [string, string]
+  | [string, string, string]
+  | [string, string, string, string]
+  | [string, string, string, string, string]
+  | [string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string, string]
+  | [string, string, string, string, string, string, string, string, string, string, string, string, string, string]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ]
+  | [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+      string
+    ];
+/**
+ * USD a day; its calls stop until midnight once it is spent
+ */
+export type DailyLimitUSD6 = number;
 
 /**
  * Root preferences object persisted as preferences.json.
@@ -540,6 +712,7 @@ export interface WorkspacePreferences {
   rerank: RerankPreferences;
   decision: DecisionPreferences;
   feelings: FeelingsPreferences;
+  listen: ListenPreferences;
 }
 /**
  * Which catalog models to use when the workspace has credentials for them, and the AI profiles
@@ -554,13 +727,23 @@ export interface LLMPreferences {
   chat_profile: HiroSChat;
   background_profile: DefaultProfile;
   vision_profile: ReadingPictures;
-  default_stt: DefaultSpeechToTextModel;
-  stt_max_cost_day: SpeechToTextDailyLimitUSD;
+  listen_profile: TranscriptionProfile;
+  voice_hints: VoiceHintsPreferences;
   http_keepalive_s: ProviderConnectionKeepaliveSeconds;
   request_timeout_s: ProviderResponseTimeoutSeconds;
   max_retries: ProviderRetries;
   default_image_gen: DefaultImageGen;
   default_image_profile: DefaultImageProfile;
+}
+/**
+ * What Hiro tells the voice message model to expect (``services/stt/hints.py``), whichever model listens; the
+ * languages are the transcription profile's (``models_listen.py``). Read at each voice message, so a save counts from
+ * the next one.
+ */
+export interface VoiceHintsPreferences {
+  names_off: NamesHiroKnows;
+  words: YourWords;
+  free_text: FreeText;
 }
 export interface MediaPreferences {
   input: ModalityFlags;
@@ -849,6 +1032,7 @@ export interface LimitsPreferences {
 export interface LogsPreferences {
   keep_conversation_text: KeepConversationTextInLogsAndDiagnostics;
   folder_limit_mb: LogsFolderSizeLimitMB;
+  langsmith: SendAITracesToLangSmith;
 }
 export interface ImageProfiles {
   [k: string]: ImageProfile;
@@ -898,6 +1082,7 @@ export interface AiProfile {
   num_ctx: NumCtx;
   instructions: Instructions;
   max_cost_day: DailyLimitUSD1;
+  warn_near_limit: WarnWhenTheDailyLimitIsClose;
   max_per_hour: MaxPerHour;
   at_once: AtOnce;
   fallback: Fallback;
@@ -940,6 +1125,8 @@ export interface VoicePreferences {
   profiles: Profiles1;
   uses: Uses1;
   hiro_profile: HiroSVoice;
+  replies_with: HiroRepliesWith;
+  emoji: EmojisInVoice;
   clip_cache_mb: KeepSpokenClipsUpToMB;
 }
 export interface Profiles1 {
@@ -954,6 +1141,8 @@ export interface VoiceProfile {
   voice: Voice1;
   voice_label: VoiceLabel;
   style: Style;
+  prompt: Prompt1;
+  fallback: Fallback1;
   max_cost_day: DailyLimitUSD2;
 }
 export interface Uses1 {
@@ -1035,4 +1224,22 @@ export interface FeelingsPreferences {
   reply_feeling: ReplyFeeling;
   reply_action: ReplyAction;
   whatsapp_face_strength: WhatsAppFaceFromStrength;
+}
+/**
+ * ``prefs.listen``: the transcription profiles.
+ */
+export interface ListenPreferences {
+  profiles: Profiles5;
+}
+export interface Profiles5 {
+  [k: string]: ListenProfile;
+}
+/**
+ * One transcription profile (module notes).
+ */
+export interface ListenProfile {
+  label: Name4;
+  model: Model6;
+  languages: Languages;
+  max_cost_day: DailyLimitUSD6;
 }

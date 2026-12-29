@@ -92,7 +92,7 @@ async def test_debounce_single_emit_per_burst(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_preferences_saved_maps_channels_and_policy(tmp_path: Path) -> None:
+async def test_preferences_saved_maps_what_the_phones_read(tmp_path: Path) -> None:
     emitted: list[object] = []
 
     async def emit(msg: object) -> None:
@@ -106,9 +106,9 @@ async def test_preferences_saved_maps_channels_and_policy(tmp_path: Path) -> Non
 
         get_domain_event_bus().publish(_preferences_saved(tmp_path))
         await asyncio.sleep(0.15)
-        assert len(emitted) == 2
+        assert len(emitted) == 3
         resources = {m.event.data["resource"] for m in emitted}
-        assert resources == {"channels", "policy"}
+        assert resources == {"channels", "policy", "problems"}
     finally:
         b.close()
 

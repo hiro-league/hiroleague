@@ -1,5 +1,5 @@
 <script lang="ts">
-  // One reminder in a wide side panel, in tabs, each one column: Details (the title, the reminder prompt,
+  // One reminder in a wide side panel, in tabs, each one column: Details (the title and its emoji, the prompt,
   // importance, status, a related person and place), Schedule (date, time, deadline, early alerts, repeat), Follow-up
   // (who added it, whether Hiro follows up, the next look), Aspects (the reminder agent's five judgments, each with
   // the setting that follows from it; read only) and History (when it was brought up, and what you said).
@@ -14,12 +14,15 @@
   import { Input } from '$kit/components/ui/input/index.js';
   import { Textarea } from '$kit/components/ui/textarea/index.js';
   import { Badge } from '$kit/components/ui/badge/index.js';
+  import { Button } from '$kit/components/ui/button/index.js';
   import EditorSheet from '$kit/ui/editor-sheet.svelte';
   import Field from '$kit/ui/field.svelte';
   import Segmented from '$kit/ui/segmented.svelte';
   import EmptyState from '$kit/ui/empty-state.svelte';
   import TableShell from '$kit/ui/table-shell.svelte';
   import { dateTime } from '$kit/format/time';
+  import EmojiPopover from '$lib/components/emoji/EmojiPopover.svelte';
+  import { NO_EMOJI } from './board/look';
   import ReminderSchedule from './ReminderSchedule.svelte';
   import SwitchBlock from './SwitchBlock.svelte';
   import { STANDING_LABEL, WEIGHT_LABEL, aspectRows, type Standing, type Weight } from './reminders-model';
@@ -63,7 +66,14 @@
 
       <Tabs.Content value="details" class="grid gap-5 pt-3">
         <Field label="Title" for="{uid}-title">
-          <Input id="{uid}-title" bind:value={r.title} />
+          <div class="flex items-center gap-2">
+            <EmojiPopover once side="bottom" onpick={(emoji) => (r.emoji = emoji)}>
+              {#snippet trigger(props)}
+                <Button {...props} variant="outline" size="icon" class="shrink-0 text-lg" aria-label="Change the emoji" title="Change the emoji">{r.emoji || NO_EMOJI}</Button>
+              {/snippet}
+            </EmojiPopover>
+            <Input id="{uid}-title" bind:value={r.title} />
+          </div>
         </Field>
         <Field label="Reminder prompt" for="{uid}-prompt" help={PROMPT_HELP}>
           {#if r.wordsBehind}<Badge variant="warning" class="w-fit self-start">Hiro will rewrite the prompt</Badge>{/if}

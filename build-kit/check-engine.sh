@@ -12,6 +12,8 @@
 #   ./scripts/check.sh --all      # every part
 #   ./scripts/check.sh --serial   # one part at a time (CHECK_JOBS=1)
 #   ./scripts/check.sh --dry-run  # which parts would run, and why the others are skipped; runs nothing
+#   ./scripts/check.sh --passed=<commit>:<core commit>   # for the deploy (build-kit/work/deploy.py): which parts passed
+#                                   on exactly the files those commits hold, in any checkout of the repo; runs nothing
 #
 # (In PowerShell, `bash` is WSL's: run it from Git Bash.)
 #
@@ -56,6 +58,7 @@ fi
 
 all=false
 dry_run=false
+passed_on=""
 max_jobs="${CHECK_JOBS:-2}"
 min_free_kb=$(( ${CHECK_MIN_FREE_GB:-4} * 1024 * 1024 ))
 for arg in "$@"; do
@@ -63,6 +66,7 @@ for arg in "$@"; do
         --all) all=true ;;
         --serial) max_jobs=1 ;;
         --dry-run) dry_run=true ;;
+        --passed=?*:?*) passed_on="${arg#--passed=}" ;;
         *) echo "usage: ./scripts/check.sh [--all] [--serial] [--dry-run]" >&2; exit 2 ;;
     esac
 done
@@ -85,11 +89,11 @@ tree_now() {
     rm -f "$tmp_index"
     echo "$tree"
 }
-now_tree="$(tree_now "${REPO_ROOT}")"
+if [[ -n "$passed_on" ]]; then now_tree="${passed_on%%:*}"; else now_tree="$(tree_now "${REPO_ROOT}")"; fi
 base="$(git merge-base HEAD "$BASE_BRANCH" 2>/dev/null || true)"
 stamp="$(git rev-parse --git-path hiro-check-passed)"
 # The core's side, worked out only when a part reads core files from another repo
-core_now="" core_base=""
+core_now="${passed_on#*:}" core_base=""
 core_trees() {
     [[ -n "$core_now" ]] && return
     core_now="$(tree_now "${HIROLEAGUE}")"
@@ -155,6 +159,17 @@ part() {
         fi
         now="$(printf '%s\n%s\n' "$now" "$core_fp" | git hash-object --stdin)"
     fi
+    if [[ -n "$passed_on" ]]; then
+        # A record alone counts, any checkout's (a task's check ran in its own environment): the deploy pushes before it
+        # builds, so "the same as pushed" would say yes to code nothing checked
+        local common said="not passed"
+        common="$(git rev-parse --path-format=absolute --git-common-dir)"
+        if grep -qxhF "${name}"$'\t'"${now}" "$common"/hiro-check-passed "$common"/worktrees/*/hiro-check-passed 2>/dev/null; then
+            said="passed"
+        fi
+        printf '%s\t%s\t%s\n' "$said" "${paths[0]}" "$name"
+        return
+    fi
     if ! $all; then
         if $same_as_pushed; then
             echo "==> ${name}: skipped, its files are the same as pushed"
@@ -214,6 +229,7 @@ run_lane() {
 # Run what part() queued, lanes side by side; print each part as it ends; the summary and the exit code.
 check_done() {
     local count=${#q_names[@]}
+    [[ -n "$passed_on" ]] && exit 0
     if $dry_run; then
         local n
         for n in "${q_names[@]}"; do echo "==> ${n}: would run"; done

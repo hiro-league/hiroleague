@@ -15,11 +15,15 @@ feeling is asked for only when the character's feelings are on (``Character.emot
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, Field
+
+from .emoji import one_emoji
 
 # The key a message's metadata keeps its expression under
 EXPRESSION_KEY = "expression"
@@ -114,18 +118,22 @@ STRIP_WORDS = _strip_words()
 # model: an event on the face with a beginning and an end, played over the feeling, then gone. Each is an
 # action of the face's body (the admin's ``hiro-face/body/actions.json``); one joins this set only here. Turning off is
 # the body's too, but no reply names it until what ends it (the person's next message) is built.
-ACTIONS: dict[str, str] = {
-    "laughing": "laughing out loud at something really funny",
-    "crying": "crying at something deeply sad or moving",
-    "singing": "singing along: a happy moment, a song, a celebration",
-    "whistling": "whistling a tune: carefree, impressed, or passing the time",
-    "falls-asleep": "falling asleep: very late, something very dull, or saying good night",
-    "wakes-up": "waking up: good morning, or coming back after a long quiet",
-    "play-dead": "playing dead, in fun: a terrible joke, or a pretend defeat",
-}
+# Their words live in ``action-words.json`` beside this file: each action's meaning, and how it sounds in a voice.
+ACTION_WORDS_FILE = Path(__file__).with_name("action-words.json")
+
+
+def _actions() -> dict[str, dict[str, str]]:
+    """Each action's words, from :data:`ACTION_WORDS_FILE`, in its order (blocking, at import)."""
+    return dict(json.loads(ACTION_WORDS_FILE.read_text(encoding="utf-8"))["actions"])
+
+
+_ACTIONS = _actions()
+ACTIONS: dict[str, str] = {name: words["meaning"] for name, words in _ACTIONS.items()}
+# How each action sounds, told to the voice when it plays during the words (services/voice/style.py); "" for none
+ACTION_VOICES: dict[str, str] = {name: words["voice"] for name, words in _ACTIONS.items()}
 # When the action plays: before the words (at what the person said), during them, or after them (at Hiro's own)
-WHEN_BEFORE = "before"
-ACTION_WHEN: tuple[str, ...] = (WHEN_BEFORE, "during", "after")
+WHEN_BEFORE, ACTION_DURING = "before", "during"
+ACTION_WHEN: tuple[str, ...] = (WHEN_BEFORE, ACTION_DURING, "after")
 # These come after the words whatever was picked (Michel, Dec 18, 2026): Hiro can't talk while it sleeps or plays dead,
 # and the decision model said "during" for a good night each time
 AFTER_WORDS: frozenset[str] = frozenset({"falls-asleep", "play-dead"})
@@ -142,21 +150,30 @@ ACTION_WORDS = _action_words()
 ACTION_WHEN_WORDS = 'When the action plays, if there is one: "before" your words (at what the person said), "during" them, ' \
                     'or "after" them (at your own words)'
 # A reply's action plays during its words or after them: what comes before them is the reaction's (phase 10)
-REPLY_WHEN = ("during", "after")
+REPLY_WHEN = (ACTION_DURING, "after")
 REPLY_WHEN_WORDS = 'When the action plays, if there is one: "during" your words, or "after" them'
 STRENGTH_WORDS = "How strongly you feel it, from 0 (barely) to 1 (fully)"
 
 
 class ReplyForm(BaseModel):
-    """A reply's final answer when the character's feelings are on: the reply, and the feeling beside it. The
-    descriptions are the prompt's ("Output format", ``{name}`` filled in)."""
+    """A reply's final answer: the reply, the emoji Hiro puts on the person's message and the earlier message he quotes;
+    and the feeling beside them (:data:`FEELING_FIELDS`), asked for only while the mind names it. The descriptions are
+    the prompt's ("Output format", ``{name}`` filled in)."""
 
-    reply: str = Field(description="Your reply to {name}, exactly as {name} reads it")
+    reply: str = Field(description="Your reply to {name}, exactly as {name} reads it; empty when the emoji says it all")
+    emoji: str = Field(default="", description="The emoji you put on {name}'s message; empty when you put none")
+    quote: str = Field(default="", description=(
+        "The earlier message your reply goes back to, so {name} sees which one you mean: a few words of it, exactly as "
+        "they stand in the conversation; empty when there is none"))
     feeling: str = Field(default="", description=REPLY_FEELING_WORDS)
     strength: float = Field(default=1.0, description=STRENGTH_WORDS)
     strip: str = Field(default="", description=STRIP_WORDS)
     action: str = Field(default="", description=ACTION_WORDS)
     action_when: str = Field(default=REPLY_WHEN[0], description=REPLY_WHEN_WORDS)
+
+
+# The fields of :class:`ReplyForm` that give its feeling: left out while the mind doesn't name one
+FEELING_FIELDS = ("feeling", "strength", "strip", "action", "action_when")
 
 
 class WordedForm(BaseModel):
@@ -171,27 +188,112 @@ class WordedForm(BaseModel):
     action_when: str = Field(default=WHEN_BEFORE, description=ACTION_WHEN_WORDS)
 
 
-def read_reply(text: str) -> tuple[str, dict[str, Any] | None]:
-    """A reply's words and its expression, out of a final answer asked for in :class:`ReplyForm`: the JSON object in
-    it (a model may put a code fence or a word of its own around it). An answer that can't be read as the form is
-    plain words with no expression; one whose reply is empty is the whole text. Pure."""
-    first, last = text.find("{"), text.rfind("}")
-    if first < 0 or last <= first:
-        return text, None
-    try:
-        found = json.loads(text[first:last + 1])
-    except ValueError:  # not JSON after all: the model wrote plain words that hold braces
-        return text, None
-    if not isinstance(found, dict):
-        return text, None
-    words = found.get("reply")
-    if not isinstance(words, str) or not words.strip():
-        return text, None
+@dataclass(frozen=True)
+class Answer:
+    """A reply's final answer, read: the words the person gets ("" for none), the emoji Hiro puts on their message, the
+    few words of an earlier message he quotes, and the expression beside them. ``in_form`` is False for one that wasn't
+    in the form (its words are then the whole text), and ``mended`` True for a form that was broken."""
+
+    words: str = ""
+    emoji: str = ""
+    quote: str = ""
+    expression: dict[str, Any] | None = None
+    in_form: bool = True
+    mended: bool = False
+
+    @property
+    def says_nothing(self) -> bool:
+        return not self.words and not self.emoji
+
+
+_FORM_FIELDS = frozenset(ReplyForm.model_fields)
+_FIELD_NAMES = "|".join(ReplyForm.model_fields)
+_QUOTE_MARK = "[\"'\u201c\u201d\u2018\u2019]"
+# Where the reply starts in a form that can't be read as JSON, and where it ends: at the next field, or the form's end
+_BROKEN_START = re.compile(rf"(?:\{{[^{{}}]*?|\A\s*){_QUOTE_MARK}?\breply{_QUOTE_MARK}?\s*:\s*{_QUOTE_MARK}")
+_BROKEN_END = re.compile(rf"{_QUOTE_MARK}\s*(?:,\s*{_QUOTE_MARK}?(?:{_FIELD_NAMES}){_QUOTE_MARK}?\s*:|"
+                         rf",\s*{_QUOTE_MARK}?[a-z_]*{_QUOTE_MARK}?\s*\Z|\}}\s*`*\s*(?:\{{|\Z))")
+_CUT_END = re.compile(rf"(?:\\|{_QUOTE_MARK}?\s*,?\s*\}}?\s*`*)\s*\Z")
+_ESCAPED = re.compile(r'(?:\\u[0-9a-fA-F]{4})+|\\["\\/bfnrt]')
+
+
+def _is_form(found: dict[str, Any]) -> bool:
+    return "reply" in found or ("emoji" in found and _FORM_FIELDS.issuperset(found))
+
+
+def _forms_in(text: str) -> list[dict[str, Any]]:
+    """Every form of :class:`ReplyForm` a final answer holds, in order: a model may put a code fence or words of its own
+    around it, or write it twice. Pure."""
+    reader = json.JSONDecoder(strict=False)  # a real line break inside the words is read as one
+    forms: list[dict[str, Any]] = []
+    at = text.find("{")
+    while at >= 0:
+        try:
+            found, end = reader.raw_decode(text, at)
+        except ValueError:  # words that hold a brace, or a form that is broken
+            end = at + 1
+        else:
+            if isinstance(found, dict) and _is_form(found):
+                forms.append(found)
+        at = text.find("{", end)
+    return forms
+
+
+def _unescaped(found: re.Match[str]) -> str:
+    return str(json.loads(f'"{found.group(0)}"'))
+
+
+def _broken_field(text: str, name: str) -> str:
+    found = re.search(rf"{_QUOTE_MARK}{name}{_QUOTE_MARK}\s*:\s*{_QUOTE_MARK}([^\"\n]*?){_QUOTE_MARK}\s*(?:,|\}}|\Z)", text)
+    return found.group(1) if found else ""
+
+
+def _broken_form(text: str) -> dict[str, Any] | None:
+    """The form in an answer that isn't JSON because of a mark inside its words, or because it was cut off before its
+    end; None when there is no form in it. Its feeling is left out. Pure."""
+    start = _BROKEN_START.search(text)
+    if start is None:
+        return None
+    rest = text[start.end():]
+    end = _BROKEN_END.search(rest)
+    words = rest[:end.start()] if end else _CUT_END.sub("", rest)
+    after = rest[end.start():] if end else ""
+    return {"reply": _ESCAPED.sub(_unescaped, words), "emoji": _broken_field(after, "emoji"),
+            "quote": _broken_field(after, "quote")}
+
+
+def _text_of(value: Any) -> str:
+    return "" if value is None else str(value).strip()
+
+
+def read_answer(text: str) -> Answer:
+    """A reply's final answer, asked for in :class:`ReplyForm`. An answer that isn't the form is plain words; one that
+    is, or was meant to be, never reaches the person as a form. Pure."""
+    forms = _forms_in(text)
+    mended = not forms
+    if mended:
+        broken = _broken_form(text)
+        if broken is None:
+            return Answer(words=text.strip(), in_form=False)
+        forms = [broken]
+    read = [_answer_of(form, mended) for form in forms]
+    return next((answer for answer in read if not answer.says_nothing), read[0])
+
+
+def _answer_of(form: dict[str, Any], mended: bool) -> Answer:
     # A reply's action plays during its words or after them; any other "when" is during them (phase 10)
-    when = str(found.get("action_when") or "").strip().lower()
-    return words.strip(), expression_of(found.get("feeling"), found.get("strength"), strip=found.get("strip"),
-                                        action=found.get("action"),
-                                        action_when=when if when in REPLY_WHEN else REPLY_WHEN[0])
+    when = str(form.get("action_when") or "").strip().lower()
+    return Answer(
+        words=_text_of(form.get("reply")), emoji=one_emoji(form.get("emoji")), quote=_text_of(form.get("quote")),
+        expression=expression_of(form.get("feeling"), form.get("strength"), strip=form.get("strip"),
+                                 action=form.get("action"), action_when=when if when in REPLY_WHEN else REPLY_WHEN[0]),
+        mended=mended)
+
+
+def says_nothing(text: str) -> bool:
+    """Whether a final answer holds nothing for the person: nothing at all, or the form of :class:`ReplyForm` with no
+    words and no emoji. Pure."""
+    return read_answer(text).says_nothing
 
 
 def when_of(action: str, when: Any) -> str:
@@ -275,11 +377,12 @@ def switched(expression: dict[str, Any] | None, *, feeling: bool, action: bool) 
     return kept if kept.get("feeling") or kept.get("action") else None
 
 
-__all__ = ["ACTIONS", "ACTION_PART", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS", "AFTER_WORDS", "BY_MIND", "BY_MODEL",
-           "EXPRESSION_KEY", "FEELINGS", "FEELINGS_FILE", "FEELING_PART", "FEELING_WORDS", "NEUTRAL", "NOT_SHOWN_KEY",
+__all__ = ["ACTIONS", "ACTION_DURING", "ACTION_PART", "ACTION_VOICES", "ACTION_WHEN", "ACTION_WHEN_WORDS", "ACTION_WORDS",
+           "ACTION_WORDS_FILE", "AFTER_WORDS", "BY_MIND", "BY_MODEL",
+           "Answer", "EXPRESSION_KEY", "FEELINGS", "FEELINGS_FILE", "FEELING_FIELDS", "FEELING_PART", "FEELING_WORDS", "NEUTRAL", "NOT_SHOWN_KEY",
            "REACTION_KEY", "REACTION_PARTS", "REPLY_FEELING_WORDS", "REPLY_PARTS", "REPLY_WHEN", "REPLY_WHEN_WORDS",
            "ReplyForm", "SIGN_PART", "STRENGTH_WORDS", "STRIP_SIGNS", "STRIP_WORDS", "WHEN_BEFORE",
            "WHY_ACTION_HAS_ONE", "WHY_CHARACTER_OFF", "WHY_FAILED", "WHY_LATE", "WHY_LATELY", "WHY_LIMIT",
            "WHY_MIND_NONE", "WHY_NONE", "WHY_NO_FEELING", "WHY_NO_PROFILE", "WHY_NO_WORDS", "WHY_OFF", "WHY_PLAIN",
            "WHY_REFUSED", "WHY_TIME", "WHY_UNSURE", "WordedForm", "expression_in", "expression_of", "not_shown",
-           "read_reply", "switched", "when_of", "why_not"]
+           "read_answer", "says_nothing", "switched", "when_of", "why_not"]

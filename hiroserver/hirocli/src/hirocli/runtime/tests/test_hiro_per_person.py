@@ -14,15 +14,21 @@ from hiro_channel_sdk.constants import MESSAGE_TYPE_MESSAGE
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_memory.graph.group_scope import memory_group_id
 
+from hirocli.admin.features.chat_channels.service import ChatChannelsService
 from hirocli.domain import pairing, people
 from hirocli.domain.access import set_rights
-from hirocli.domain.conversation_channel import _get_channel_by_id, _list_channels, parse_chat_channel_id
+from hirocli.domain.conversation_channel import (
+    _get_channel_by_id,
+    _list_channels,
+    parse_chat_channel_id,
+    person_conversation,
+)
 from hirocli.domain.data_store import chat_user_id, data_db_path, get_default_user_id, person_of_chat_user
 from hirocli.domain.db import _give_devices_to_owner, db_path, ensure_db
 from hirocli.domain.memory import speaker_name
 from hirocli.domain.pairing import ApprovedDevice, upsert_approved_device
 from hirocli.domain.people import add_person
-from hirocli.domain.talkers import talking_numbers
+from hirocli.domain.talkers import chat_user_people, talking_numbers
 from hirocli.runtime import agent_manager as am
 from hirocli.runtime.chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, writer_of
 from hirocli.runtime.device_targeting import DeviceTargeting
@@ -36,8 +42,18 @@ from hirocli.runtime.request_handler import (
     device_caller,
     RequestRefused,
 )
-from hirocli.runtime.request_methods import DEVICE_RIGHTS, handle_channels_list, handle_messages_history
+from hirocli.runtime import request_methods
+from hirocli.runtime.problems import Problem
+from hirocli.runtime.request_methods import (
+    DEVICE_RIGHTS,
+    handle_channels_list,
+    handle_messages_emojis,
+    handle_messages_history,
+    handle_messages_react,
+    handle_problems_list,
+)
 from hirocli.runtime.running_work import RunningWork
+from hirocli.tools.conversation import ConversationChannelListTool
 
 # The locked map: Adult and Kid talk, and see their own conversations
 _ADULT = ["assistant.talk", "conversations.see:own", "conversations.change:own", "memories.see:own"]
@@ -146,6 +162,45 @@ def test_memory_names_each_person_and_the_owner_keeps_the_preference(family: Sim
 # -- who may write ---------------------------------------------------------------------------------------------------
 
 
+def _names(workspace_path: Path, user_ids: list[int]) -> dict[int, str]:
+    return {uid: p.name if p else "" for uid, p in chat_user_people(workspace_path, user_ids).items()}
+
+
+def test_each_chat_says_whose_it_is(family: SimpleNamespace) -> None:
+    owner = get_default_user_id(family.path)
+    assert _names(family.path, [owner]) == {owner: "Misho"}  # the seeded user, before the owner talks
+    chat_user_id(family.path, family.misho.person_id, owner=True)
+    mona = chat_user_id(family.path, family.mona.person_id, owner=False)
+    assert _names(family.path, [owner, mona]) == {owner: "Misho", mona: "Mona"}
+    people.remove_person(family.path, family.mona.person_id)
+    assert _names(family.path, [mona]) == {mona: ""}
+
+
+def test_the_chats_page_is_told_which_chats_are_the_signed_in_persons(
+    family: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = get_default_user_id(family.path)
+    mona = chat_user_id(family.path, family.mona.person_id, owner=False)
+    person_conversation(family.path, mona)
+    monkeypatch.setattr(ChatChannelsService, "_workspace_path", lambda _self, _ws: family.path)
+    everyones = SimpleNamespace(channels=[c.model_dump() for c in _list_channels(family.path)])
+    monkeypatch.setattr(ConversationChannelListTool, "execute", lambda _self, **_: everyones)
+
+    def mine(person_id: str) -> list[int]:
+        listed = ChatChannelsService().list_channels("ws", person_id=person_id)
+        assert listed.ok and listed.data is not None and len(listed.data) == 2
+        return [row["user_id"] for row in listed.data if row["mine"]]
+
+    assert mine(family.misho.person_id) == [owner]  # the seeded user, before the owner talks
+    assert mine(family.mona.person_id) == [mona]
+    assert mine(family.mark.person_id) == []  # never talked to Hiro
+
+
+def test_with_no_family_list_a_chat_is_nobodys_by_name(tmp_path: Path) -> None:
+    owner = get_default_user_id(tmp_path)
+    assert _names(tmp_path, [owner]) == {owner: ""}
+
+
 def test_a_second_person_talks_in_a_conversation_of_their_own(family: SimpleNamespace) -> None:
     out = _receive(family.path, _whatsapp(family.mona.whatsapp))
     assert len(out.ran) == 1
@@ -239,12 +294,30 @@ def test_a_device_lists_only_its_persons_conversations(family: SimpleNamespace, 
     assert seen["channels"] and {c["user_id"] for c in seen["channels"]} == {mona}
 
 
+def test_only_the_owners_phone_is_told_what_is_wrong_with_hiro(
+        family: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def down(_ctx: object, *, with_critical: bool) -> list[Problem]:
+        assert with_critical  # a phone has no bar above its pages
+        return [Problem(id="part:whatsapp", title="WhatsApp is down", fix="Update Hiro.", tone="error", path="/extensions")]
+
+    monkeypatch.setattr(request_methods, "of_hiro", down)
+    told = {d: asyncio.run(handle_problems_list({}, _device_request(family.path, d, "problems.list")))["problems"]
+            for d in ("dev-misho", "dev-mona")}
+    assert told == {"dev-mona": [], "dev-misho": [
+        {"id": "part:whatsapp", "title": "WhatsApp is down", "fix": "Update Hiro.", "since": None, "tone": "error"}]}
+
+
 def test_another_persons_history_answers_as_not_found(family: SimpleNamespace) -> None:
     owners_general = _list_channels(family.path)[0]
     ctx = _device_request(family.path, "dev-mona", "messages.history")
     with pytest.raises(RequestRefused) as refused:
         asyncio.run(handle_messages_history({"channel_id": owners_general.id}, ctx))
     assert refused.value.code == "not_found"
+    for method, ask in (("messages.emojis", handle_messages_emojis), ("messages.react", handle_messages_react)):
+        with pytest.raises(RequestRefused) as refused:
+            asyncio.run(ask({"channel_id": owners_general.id, "message_id": "m-1", "emoji": "❤️"},
+                            _device_request(family.path, "dev-mona", method)))
+        assert refused.value.code == "not_found"
 
 
 def test_a_device_whose_person_lacks_the_right_is_refused(family: SimpleNamespace) -> None:
@@ -389,7 +462,7 @@ def test_every_reply_frame_names_its_conversation(family: SimpleNamespace) -> No
     frames = [
         _build_reply_envelope(inbound, "hello", "r1"),
         _build_voiced_envelope(inbound=inbound, reply_id="r1", audio_b64="", media_type="audio/ogg", duration_ms=0,
-                               attachment_data={}),
+                               pieces=[], attachment_data={}),
         EnvelopeFactory.transcript_event(inbound, "hi"),
         EnvelopeFactory.user_message_mirror(inbound),
     ]

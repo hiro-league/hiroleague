@@ -16,12 +16,13 @@ The API infers the format from the filename extension on the uploaded BytesIO.
 from __future__ import annotations
 
 import io
-
+import re
 from typing import Any
 
 from hiro_commons.log import Logger
 from hirocli.domain.model_http import ProviderCallPolicy
 
+from .hints import HintFields, Hints
 from .provider import ModelInfo, STTProvider, TranscriptionResult
 
 log = Logger.get("STT.OPENAI")
@@ -101,22 +102,8 @@ _MODELS: list[ModelInfo] = [
 ]
 
 
-def _transcription_kwargs(
-    *, model: str, language: str | None, prompt: str | None
-) -> dict[str, Any]:
-    """Request kwargs for ``audio.transcriptions.create``, sending only what is set.
-
-    gpt-transcribe takes the language hint as ``languages`` (a list); the guide says never to send
-    ``language`` and ``languages`` together. Unset values are left out rather than sent as null
-    (openai 3.x marks these params ``Omit``). ``temperature`` is not sent: the gpt-transcribe docs
-    don't list it.
-    """
-    kwargs: dict[str, Any] = {"model": model}
-    if language:
-        kwargs["languages"] = [language]
-    if prompt:
-        kwargs["prompt"] = prompt
-    return kwargs
+# OpenAI refuses the whole request for a keyword holding one of these
+_KEYWORD_REFUSED = re.compile(r"[<>\r\n]+")
 
 
 class OpenAISTTProvider(STTProvider):
@@ -150,15 +137,28 @@ class OpenAISTTProvider(STTProvider):
     def supported_models(self) -> list[ModelInfo]:
         return list(_MODELS)
 
+    @classmethod
+    def hint_fields(cls, model: str, hints: Hints) -> HintFields:
+        """gpt-transcribe's own fields: ``languages`` (a list; never ``language`` beside it), ``keywords`` for literal
+        terms, ``prompt`` for free text. Only what is set is there: the SDK marks unset ones ``Omit``, never null."""
+        fields: dict[str, list[str] | str] = {
+            "languages": list(dict.fromkeys(lang.iso for lang in hints.languages if lang.iso)),
+            "keywords": [k for term in hints.terms if (k := _KEYWORD_REFUSED.sub(" ", term).strip())],
+            "prompt": hints.free_text,
+        }
+        unknown = [lang.name for lang in hints.languages if not lang.iso]
+        return HintFields(
+            fields={name: value for name, value in fields.items() if value},
+            not_sent=(f"Not sent, since GPT Transcribe doesn't take it: {', '.join(unknown)}.",) if unknown else (),
+        )
+
     async def transcribe(
         self,
         audio_bytes: bytes,
         *,
         model: str | None = None,
         mime_type: str = "audio/mp4",
-        language: str | None = None,
-        prompt: str | None = None,
-        temperature: float = 0.0,
+        hints: Hints = Hints(),
         **kwargs: object,
     ) -> str:
         """Transcribe audio bytes via the OpenAI transcriptions endpoint.
@@ -169,11 +169,7 @@ class OpenAISTTProvider(STTProvider):
                          gpt-transcribe.
             mime_type:   MIME type of the audio data. Mapped to a filename extension
                          so OpenAI can infer the format correctly.
-            language:    Optional ISO-639-1 language hint (e.g. "en") to improve
-                         accuracy and reduce latency.
-            prompt:      Optional free-text prompt to guide transcription style.
-            temperature: Accepted for interface compatibility; not sent (gpt-transcribe does
-                         not document it).
+            hints:       What to expect in the audio (``hint_fields``).
         """
         from openai import AsyncOpenAI, APIError, RateLimitError
         from tenacity import retry, stop_after_attempt, wait_exponential
@@ -204,8 +200,7 @@ class OpenAISTTProvider(STTProvider):
         )
         async def _call():
             return await client.audio.transcriptions.create(
-                file=audio_file,
-                **_transcription_kwargs(model=effective_model, language=language, prompt=prompt),
+                file=audio_file, model=effective_model, **self.hint_fields(effective_model, hints).fields,
             )
 
         resp = await _call()

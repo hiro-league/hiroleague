@@ -33,7 +33,7 @@ from hiro_memory.knowledge.previews import KNOWLEDGE_PREVIEW_MAX, knowledge_resu
 from hiro_memory.knowledge.settings import DEFAULT_KNOWLEDGE_REWRITE_PROMPT
 from hiro_memory.ledger import current_entry, graph_logged, observe
 from hiro_memory.ledger.node_group import LedgerNodeGroup, LedgerSinkHolder
-from hiro_memory.replies import estimate_text_tokens
+from hiro_memory.replies import answered_by, estimate_text_tokens
 
 from .config import KnowledgeGraphConfig
 from .helpers import (
@@ -178,6 +178,8 @@ class KnowledgeRetrievalNodes(LedgerNodeGroup):
             )
             return {}
 
+        # A backup's, when one answered
+        model_id = answered_by(result.get("raw") if isinstance(result, dict) else result, model_id)
         parsed_outcome = parse_rewrite_result(
             result,
             model_id=model_id,

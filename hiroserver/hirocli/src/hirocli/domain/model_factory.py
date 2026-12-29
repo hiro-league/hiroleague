@@ -473,8 +473,9 @@ def _google_thinking_kwargs(thinking: ThinkingLevel | None, spec: ModelSpec) -> 
     """Map ThinkingLevel → Gemini ``thinking_level`` clamped to what the model accepts.
 
     Gemini 3.5+ only documents ``thinking_level`` (``thinking_budget`` is gone from the docs), and
-    the level set differs per model: ``minimal`` is an error on 3.8 Flash and every Gemini 4. These
-    models cannot turn thinking fully off, so ``off`` maps to the model's lowest level.
+    the level set differs per model: ``minimal`` is an error on 3.8 Flash and every ``gemini-4-*``,
+    while Helium takes it. These models cannot turn thinking fully off, so ``off`` maps to the
+    model's lowest level.
     """
     if thinking is None or not spec.supports_reasoning():
         return {}
@@ -494,7 +495,7 @@ def _anthropic_thinking_kwargs(thinking: ThinkingLevel | None, spec: ModelSpec) 
     Every current Claude model (5.x) uses adaptive thinking; ``enabled`` + ``budget_tokens`` is a
     400 on them. Depth is steered with ``effort`` (low…max). ``off`` uses the model's
     ``thinking_off_type`` ("disabled" / "between_tools") where it has one; models that cannot turn
-    thinking off (Opus 5.5, Fable 5.1) get adaptive thinking at their lowest effort instead.
+    thinking off (Opus, Sonnet 5.6, Fable) get adaptive thinking at their lowest effort instead.
     ``None`` sends nothing, so the model applies its own default (adaptive, default effort).
     """
     if thinking is None or not spec.supports_reasoning():

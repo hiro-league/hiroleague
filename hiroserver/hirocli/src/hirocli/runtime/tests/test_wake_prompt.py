@@ -7,7 +7,8 @@
 - The status says now, the last message, the house's limits with today's counts (a limit that is off is left out),
   and the conversations Hiro started lately.
 - The history is a transcript: each message with its day and time and who wrote it.
-- The sections come in one order: the instruction, Recent events, Skills, the status, the history, then About.
+- The sections come in one order, from what changes least to what every wake changes: the instruction, Skills, About,
+  Recent events, the history, then the status; the parts Claude keeps end after the instruction, About and the history.
 - The reply still says "In a reply, {name} leads." in its own block, word for word as before.
 """
 
@@ -22,7 +23,7 @@ from hirocli.domain.expression import ACTION_WHEN_WORDS, ACTION_WORDS, FEELING_W
 from hirocli.domain.person_memory import CHARACTER, OUTCOME_NOT_KNOWN, PERSON, Fact, Item, spoken_days
 from hirocli.domain.said import SAID_KEY, STARTED
 from hirocli.runtime.agent_graph import chat_history
-from hirocli.runtime.agent_graph.context_assembly import SkillRow
+from hirocli.runtime.agent_graph.context_assembly import ContextAssembler, SkillRow
 from hirocli.runtime.agent_graph.nodes.initiation import decision_form
 from hirocli.runtime.agent_graph.wake_prompt import (
     HouseLimits,
@@ -32,6 +33,7 @@ from hirocli.runtime.agent_graph.wake_prompt import (
     block,
     history_section,
     instruction,
+    kept_ends,
     recent_events_section,
     skills_section,
     status_section,
@@ -183,12 +185,28 @@ def test_the_skills_have_the_wakes_own_opening_over_the_shared_table() -> None:
     assert skills_section("Sherif", []) is None
 
 
-def test_the_sections_come_in_one_order_with_about_last() -> None:
+def test_the_sections_come_in_one_order_with_the_status_last() -> None:
     sources = ("about", "history", "skills", "instruction", "status", "recent_events")
     blocks = [block(source, "x") for source in sources]
     assert [b.source for b in sorted(blocks, key=lambda b: b.priority)] == [  # type: ignore[union-attr]
-        "instruction", "recent_events", "skills", "status", "history", "about"]
+        "instruction", "skills", "about", "recent_events", "history", "status"]
     assert block("about", None) is None and block("about", "") is None
+
+
+def test_claude_keeps_the_message_up_to_the_instruction_the_person_and_the_history() -> None:
+    assemble = ContextAssembler().assemble
+
+    def kept(*sources: str) -> list[str]:
+        blocks = [b for b in (block(source, source.upper()) for source in sources) if b is not None]
+        message = assemble(blocks=blocks)
+        return [message[:end] for end in kept_ends(blocks, assemble)]
+
+    whole = "INSTRUCTION\n\nSKILLS\n\nABOUT\n\nRECENT_EVENTS\n\nHISTORY"
+    assert kept("status", "about", "history", "skills", "instruction", "recent_events") == [
+        "INSTRUCTION", "INSTRUCTION\n\nSKILLS\n\nABOUT", whole]
+    # A section with nothing to show moves its mark to what is shown, and two marks never share a place
+    assert kept("instruction", "skills", "status") == ["INSTRUCTION", "INSTRUCTION\n\nSKILLS"]
+    assert kept("instruction", "status") == ["INSTRUCTION"]
 
 
 def test_the_status_says_now_the_last_message_the_limits_and_the_starts() -> None:

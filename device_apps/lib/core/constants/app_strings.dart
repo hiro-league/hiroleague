@@ -85,18 +85,22 @@ abstract final class AppStrings {
   static const String messageSendFailed = 'Failed to send message';
   static const String audioSendFailed = 'Failed to send audio';
 
+  // Chat — replying to a message and putting an emoji on it
+  static const String reply = 'Reply';
+  static const String cancelReply = 'Cancel the reply';
+  static const String moreEmojis = 'More emojis';
+  static const String takeEmojiOff = 'Take it off';
+  static const String emojiFailed = 'The emoji was not saved';
+  static const String notConnected = 'Hiro can\u2019t be reached now.';
+  static const String you = 'You';
+  static const String voiceMessage = 'Voice message';
+  static const String goToLastMessage = 'Go to the last message';
+
   // Chat — audio bubble
   static const String transcriptLabel = 'Transcript';
   static const String viewMessage = 'View message';
 
-  // Settings — voice replies
-  static const String voiceRepliesTitle = 'Voice replies';
-  static const String textRepliesModeTooltip = 'Text replies';
-  static const String voiceRepliesSubtitle = 'Agent responds with voice audio';
-  static const String voiceRepliesPerChatSubtitle =
-      'Choose text or voice replies from each chat via the gear icon.';
-  static const String voiceRepliesUnavailable =
-      'Voice replies are currently unavailable for this chat.';
+  // Chat — voice messages
   static const String voiceMessagesUnavailable =
       'Voice messages are currently unavailable for this chat.';
 

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol, runtime_checkable
 
@@ -44,6 +44,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from ..replies import answered_by
 from .ingest_trace import current_ingest_capture, make_llm_stage
 
 log = Logger.get("SVC.KNOWLEDGE.GRAPH.GRAPHITI")
@@ -71,6 +72,9 @@ class GraphitiModelSpec:
     tuning: ModelTuningLike
     profile_id: str = ""
     profile_name: str = ""
+    # What else the owner builds the model from (the core: the profiles its calls fall back to). Only compared: a kept
+    # model is built again when it changes.
+    chain: Hashable = ()
 
 
 @dataclass(frozen=True)
@@ -406,7 +410,7 @@ class GraphitiLLMClient(LLMClient):
             cache=False,
         )
         self._on_usage = on_usage
-        self._cache: dict[tuple[str, str], BaseChatModel] = {}
+        self._cache: dict[Hashable, BaseChatModel] = {}
 
         self._builder: ChatModelBuilder = model_builder
         self._structured_output = structured_output or _default_structured_output
@@ -427,7 +431,7 @@ class GraphitiLLMClient(LLMClient):
     def _model_for(self, spec: GraphitiModelSpec) -> BaseChatModel:
         # Keyed by the spec's values: a spec source hands a new spec object on every call. The profile is part of
         # the key: a model built for one profile counts its calls under that profile.
-        key = (spec.model_id, spec.profile_id, repr(spec.tuning))
+        key = (spec.model_id, spec.profile_id, repr(spec.tuning), spec.chain)
         cached = self._cache.get(key)
         if cached is None:
             cached = self._builder(spec)
@@ -533,10 +537,11 @@ class GraphitiLLMClient(LLMClient):
                 parsing_error = result.get("parsing_error") if isinstance(result, dict) else None
                 parsed_dump = parsed.model_dump(mode="json") if parsed is not None else None
                 elapsed_ms = (time.perf_counter() - started) * 1000.0
+                model_id = answered_by(raw, spec.model_id)  # a backup's, when one answered
                 self._report_usage(
                     raw,
                     model_size,
-                    model_id=spec.model_id,
+                    model_id=model_id,
                     operation=operation,
                     elapsed_ms=elapsed_ms,
                     # What this step produced — for the Graph-Runs node preview. Dedup
@@ -551,7 +556,7 @@ class GraphitiLLMClient(LLMClient):
                     messages=messages,
                     output=parsed_dump,
                     raw=raw,
-                    model_id=spec.model_id,
+                    model_id=model_id,
                     elapsed_ms=elapsed_ms,
                 )
                 if parsed is None:
@@ -559,16 +564,17 @@ class GraphitiLLMClient(LLMClient):
                     # structured output rather than silently writing nothing.
                     raise ValueError(
                         f"structured output produced no parsed model "
-                        f"(error={parsing_error!r}, model={spec.model_id})"
+                        f"(error={parsing_error!r}, model={model_id})"
                     )
                 return parsed_dump
 
             raw = await model.ainvoke(lc_messages)
             elapsed_ms = (time.perf_counter() - started) * 1000.0
+            model_id = answered_by(raw, spec.model_id)
             self._report_usage(
                 raw,
                 model_size,
-                model_id=spec.model_id,
+                model_id=model_id,
                 operation=operation,
                 elapsed_ms=elapsed_ms,
             )
@@ -579,7 +585,7 @@ class GraphitiLLMClient(LLMClient):
                 messages=messages,
                 output={"content": content_str},
                 raw=raw,
-                model_id=spec.model_id,
+                model_id=model_id,
                 elapsed_ms=elapsed_ms,
             )
             return {"content": content_str}

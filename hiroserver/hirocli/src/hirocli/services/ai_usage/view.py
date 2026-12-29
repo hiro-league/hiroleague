@@ -62,6 +62,7 @@ _PROFILE_SECTIONS = {
     "embedding": lambda prefs: prefs.embedding.profiles,
     "rerank": lambda prefs: prefs.rerank.profiles,
     "decision": lambda prefs: prefs.decision.profiles,
+    "transcription": lambda prefs: prefs.listen.profiles,
     "image": lambda prefs: prefs.image_profiles,
 }
 

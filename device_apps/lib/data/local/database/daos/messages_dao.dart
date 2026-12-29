@@ -62,6 +62,17 @@ class MessagesDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// The emojis on a message ([emojis] as JSON). One that has them already is
+  /// left alone, so the open chat isn't drawn again for nothing.
+  Future<void> updateEmojis(String messageId, String emojis) async {
+    await (update(messages)..where(
+          (m) =>
+              m.id.equals(messageId) &
+              (m.emojis.isNull() | m.emojis.equals(emojis).not()),
+        ))
+        .write(MessagesCompanion(emojis: Value(emojis)));
+  }
+
   Future<void> updateTranscript(String messageId, String transcript) async {
     await (update(messages)..where((m) => m.id.equals(messageId))).write(
       MessagesCompanion(transcript: Value(transcript)),

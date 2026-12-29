@@ -78,7 +78,9 @@ class GatewayRequestClient {
       method == 'channels.list' ||
       method == 'characters.list' ||
       method == 'messages.history' ||
+      method == 'messages.emojis' ||
       method == 'policy.get' ||
+      method == 'problems.list' ||
       method == 'files.head' ||
       method == 'files.get';
 

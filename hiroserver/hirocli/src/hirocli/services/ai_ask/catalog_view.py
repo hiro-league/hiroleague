@@ -21,7 +21,7 @@ from ...domain.preferences import (
     JOB_PRESETS,
     AiProfile,
     WorkspacePreferences,
-    ai_fallback_chain,
+    fallback_chain,
     job_model_source,
     resolve_job_model,
 )
@@ -77,6 +77,7 @@ def profile_rows(
                     "max_cost_day": profile.max_cost_day,
                     "max_per_hour": profile.max_per_hour,
                     "at_once": profile.at_once,
+                    "warn_near_limit": profile.warn_near_limit,
                 },
                 "budget_hint": budget_hint(profile, kind),
                 "today": {
@@ -86,7 +87,7 @@ def profile_rows(
                     "this_hour": used.asks_this_hour,
                 },
                 "fallback": profile.fallback,
-                "fallback_chain": ai_fallback_chain(profiles, pid)[1:],
+                "fallback_chain": fallback_chain(profiles, pid)[1:],
                 "ready": not_ready is None,
                 "not_ready": not_ready,
                 # Phase 7b step 5: the job this profile is the default of (Restore default), and

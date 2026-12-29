@@ -9,7 +9,7 @@ time zone). The counts themselves live in ``ai_calls`` (``ai_usage.store``).
 The same limits hold for an app's asks (``runner.py``), for Hiro's own jobs (``JobLimits``, handed to the job
 resolvers in ``domain/preferences/resolvers.py``) and for every call the gate counts (``gate.py``): a profile at its
 limit is passed over for its fallback, or its call is refused. AI profiles hold both limits; voice, embedding, rerank
-and image profiles hold ``max_cost_day``, and so does speech to text (``llm.stt_max_cost_day``, ``listen``).
+and image profiles hold ``max_cost_day``, and so does a transcription profile (``listen``).
 
 ``UsageMeter`` keeps what each profile spent in memory, so a limit read before a call costs nothing: it reads
 ``ai_calls`` once, then adds each call the gate counts, and reads again after ``METER_REFRESH_S`` (calls other
@@ -101,6 +101,12 @@ class UsageMeter:
         with self._lock:
             self._seen[key] = _Seen(time.monotonic(), day, hour, usage)
         return usage
+
+    def held(self, profile_kind: str, profile_id: str, now: datetime) -> ProfileUsage | None:
+        """What is in memory of the profile's usage today, with no read; None when nothing is."""
+        with self._lock:
+            held = self._seen.get((profile_kind, profile_id))
+            return held.usage if held is not None and held.day == hour_key(local_day_start(now)) else None
 
     def add(self, profile_kind: str, call: UsageCall) -> None:
         """A call the gate counts, added to what its profile spent (read again later from ``ai_calls``)."""

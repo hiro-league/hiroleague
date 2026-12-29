@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Catalog → Profiles → Embedding profiles / Reranker profiles / Decision profiles. Laid out like the voice profiles list: name and what
+   * Catalog → Profiles → Embedding profiles / Reranker profiles / Decision profiles / Transcription profiles. Laid out like the voice profiles list: name and what
    * uses it, model and where it runs, details, actions. The same filter pills (All, Hiro, each extension, Unused).
    * A profile a locked use picked (its data is indexed with the model) can't be deleted.
    */
@@ -20,7 +20,7 @@
 
   let { kind }: { kind: RetrievalKind } = $props();
 
-  const WORDS = {
+  const WORDS: Record<RetrievalKind, { title: string; description?: string; new: string; empty: string }> = {
     embedding: {
       title: 'Embedding profiles',
       description:
@@ -40,8 +40,13 @@
         'Decision models answer a question with a probability for every option, never text: picking Hiro’s feeling first. Uses point at a profile.',
       new: 'New decision profile',
       empty: 'No decision profiles yet. Make one for the decision model that picks Hiro’s feeling.'
+    },
+    listen: {
+      title: 'Transcription profiles',
+      new: 'New transcription profile',
+      empty: 'No transcription profiles yet.'
     }
-  } as const;
+  };
   const w = $derived(WORDS[kind]);
 
   const GRID = 'minmax(200px,1.2fr) minmax(220px,1.3fr) minmax(200px,1.1fr) 300px';
@@ -101,7 +106,7 @@
       {#snippet headRow()}
         <span>Name</span>
         <span>Model</span>
-        <span>{kind === 'embedding' ? 'Vectors' : 'Runs'}</span>
+        <span>{kind === 'embedding' ? 'Vectors' : kind === 'listen' ? 'Languages' : 'Runs'}</span>
         <span class="text-right">Actions</span>
       {/snippet}
       {#snippet body()}
@@ -133,6 +138,8 @@
                 {#if lock}
                   <span class="flex items-center gap-1 text-xs text-muted-foreground" title={lock}><Lock size={12} /> Data is indexed with it</span>
                 {/if}
+              {:else if kind === 'listen'}
+                <span class="text-sm">{(p.languages ?? []).map((l) => ctrl.languageName(l)).join(', ') || 'Any'}</span>
               {:else}
                 <span class="text-sm"
                   >{kind === 'decision'

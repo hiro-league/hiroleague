@@ -51,7 +51,7 @@ def test_the_upgrade_makes_the_default_profile_from_chat_and_keeps_every_job_run
 
     prefs = load_preferences(ws)
 
-    assert prefs.version == 8
+    assert prefs.version == 9
     default = prefs.ai.profiles[prefs.llm.background_profile or ""]
     assert (default.label, default.model, default.temperature, default.max_tokens, default.thinking) == (
         "Default profile", CHAT_MODEL, 0.0, 4096, "off")
@@ -80,7 +80,7 @@ def test_the_upgrade_makes_the_default_profile_from_chat_and_keeps_every_job_run
     assert prefs.llm.vision_profile is None
     assert (prefs.llm.chat_profile, prefs.knowledge.answering.profile) == ("chat", "kb")
     saved = json.loads(preferences_file(ws).read_text(encoding="utf-8"))
-    assert saved["version"] == 8 and saved["llm"]["background_profile"] == "hiro-background"
+    assert saved["version"] == 9 and saved["llm"]["background_profile"] == "hiro-background"
 
 
 def test_the_upgrade_loses_no_profile_and_changes_none_and_the_input_is_not_changed() -> None:

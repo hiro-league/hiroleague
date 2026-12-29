@@ -23,9 +23,8 @@ class _Sent:
 
 
 class _MessageSend:
-    name = "message_send"
-
-    def __init__(self) -> None:
+    def __init__(self, name: str = "message_send") -> None:
+        self.name = name
         self.calls: list[dict[str, Any]] = []
 
     async def execute_async(self, **params: Any) -> _Sent:
@@ -84,3 +83,31 @@ def test_another_workspace_goes_through_its_port_as_its_owner_and_only_for_the_o
     sent = svc.send_chat_message("ws2", 3, text="hi", person_id="me", owner=True, server=server)
     assert sent.ok and tool.calls == []
     assert port[0]["tool"] == "message_send" and "person_id" not in port[0]
+
+
+def test_an_emoji_goes_as_a_message_does_and_a_refusal_comes_back_in_its_words(
+        tmp_path: Path, core_loop: asyncio.AbstractEventLoop, monkeypatch: pytest.MonkeyPatch) -> None:
+    tool, port = _MessageSend("message_react"), []
+    svc = _service(monkeypatch, tmp_path, port)
+    server = _server(tmp_path, core_loop, tool)
+    assert svc.put_emoji("ws", 3, "h-1", "😂", person_id="kid", server=server).ok
+    assert port == [] and tool.calls == [
+        {"channel_id": 3, "message_id": "h-1", "emoji": "😂", "workspace": "ws", "person_id": "kid"}]
+
+    async def refused(**_params: Any) -> None:
+        raise ValueError("Pick one emoji.")
+
+    async def broken(**_params: Any) -> None:
+        raise KeyError("a secret of the code")
+
+    monkeypatch.setattr(tool, "execute_async", refused)
+    assert svc.put_emoji("ws", 3, "h-1", "ok", person_id="kid", server=server).error == "Pick one emoji."
+    monkeypatch.setattr(tool, "execute_async", broken)
+    assert svc.put_emoji("ws", 3, "h-1", "x", person_id="kid", server=server).error == "Something went wrong. The emoji wasn't saved."
+
+    other = tmp_path / "other"
+    other.mkdir()
+    svc = _service(monkeypatch, other, port)
+    assert not svc.put_emoji("ws2", 3, "h-1", "", person_id="kid", server=server).ok
+    assert svc.put_emoji("ws2", 3, "h-1", "", person_id="me", owner=True, server=server).ok
+    assert port[0]["tool"] == "message_react" and "person_id" not in port[0]

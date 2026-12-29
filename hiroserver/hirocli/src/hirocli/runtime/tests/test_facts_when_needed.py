@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from hiro_channel_sdk.models import ContentItem, MessageRouting, UnifiedMessage
 from hiro_commons.sqlite import opened
-from hiro_commons.timestamps import utc_iso, utc_now
+from hiro_commons.timestamps import parse_iso8601_utc, utc_iso, utc_now
 from hiro_memory.testing import ScriptedChatModel, ai_text, ai_tool_call
 
 from hirocli.domain import person_memory
@@ -150,13 +150,13 @@ class Chat:
             facts=[FactEdit(skill="", group=heading, fact=fact) for fact in facts]), fact_skill=lambda _n, _e: skill,
             day=day, today=day, size=30, most_new=200)
 
-    def long_ago(self, minutes: int) -> None:
-        """Everything said so far was said ``minutes`` ago or more."""
+    def pauses(self, minutes: int = 6) -> None:
+        """The person writes nothing for ``minutes``: everything said so far was said that much earlier. After more
+        than 5, the next turn's history starts from the setting's latest messages again."""
         with opened(data_db_path(self.house)) as conn:
-            rows = conn.execute("SELECT id FROM messages WHERE channel_id = ? ORDER BY id", (self.conversation,)).fetchall()
-            for n, (row_id,) in enumerate(reversed(rows)):
-                conn.execute("UPDATE messages SET created_at = ? WHERE id = ?",
-                             (utc_iso(utc_now() - timedelta(minutes=minutes, seconds=n)), row_id))
+            rows = conn.execute("SELECT id, created_at FROM messages WHERE channel_id = ?", (self.conversation,)).fetchall()
+            conn.executemany("UPDATE messages SET created_at = ? WHERE id = ?",
+                             [(utc_iso(parse_iso8601_utc(at) - timedelta(minutes=minutes)), row_id) for row_id, at in rows])
             conn.commit()
 
     def record(self) -> list[dict[str, Any]]:
@@ -305,8 +305,8 @@ def test_a_long_skill_shows_what_was_last_spoken_of_and_a_look_up_reads_the_rest
     full = michel.turn(_look("Media: Films")).answers[0]
     assert full.startswith("Films:\n- Loves Arrival\n- Saw film 1\n") and full.count("\n- ") == 6
     assert michel.turn(_look("Media: Films", words="film 4")).answers == ["Films:\n- Saw film 4"]
-    # With the look up switched off, nothing points to it
-    _prefs(michel.house, tools_off=["look_up"])
+    # In a turn that isn't offered the look up, nothing points to it
+    monkeypatch.setattr(LookUpTool, "available_to_hiro", "never")
     off = michel.turn()
     assert "3 more under this heading aren't shown." in off.after and "look_up" not in off.before + off.after
 
@@ -316,10 +316,11 @@ def test_a_long_skill_shows_what_was_last_spoken_of_and_a_look_up_reads_the_rest
 
 def test_a_long_conversation_says_what_it_leaves_out_and_a_look_up_reads_it(michel: Chat) -> None:
     michel.turn(says="An old talk about boats", replies="Boats!")
-    michel.long_ago(600)
+    michel.pauses(600)
     michel.turn(says="The venue is in Zamalek", replies="Lovely place.")
     assert "aren't shown" not in michel.turn(says="Sixty guests").before
     michel.turn(says="And a cake")
+    michel.pauses()
     turn = michel.turn(_look("This conversation"), _look("This conversation", words="boats"), says="Where was it?")
     [clock] = [line for line in turn.before.splitlines() if line.startswith("Now (the house's time): ")]
     assert "You last talked " in clock and " ago. This conversation began " in clock
@@ -347,6 +348,7 @@ def test_one_message_left_out_is_said_as_one(michel: Chat) -> None:
     michel._keep("start-1", "Good morning!", {"kind": STARTED.name, "by": "hiro", "stamp": {}})
     michel.turn()
     michel.turn()
+    michel.pauses()
     assert michel.turn().before.count(": its first message isn't shown, and `look_up` reads it.") == 1
 
 
@@ -367,8 +369,9 @@ def test_the_whole_stretch_of_a_skill_stays_shown_and_only_what_came_before_it_i
     assert "Film talk 1" in michel.turn(_look("This conversation")).answers[0]
 
 
-def test_without_the_look_up_nothing_is_said_of_the_messages_left_out(michel: Chat) -> None:
-    _prefs(michel.house, tools_off=["look_up"])
+def test_without_the_look_up_nothing_is_said_of_the_messages_left_out(
+        michel: Chat, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(LookUpTool, "available_to_hiro", "never")
     for _ in range(4):
         michel.turn()
     assert "This conversation began" not in michel.turn().before
@@ -378,6 +381,7 @@ def test_with_long_term_memory_off_the_facts_and_the_conversation_are_read(miche
     WorkspacePreferencesRuntime(michel.house).change(lambda p: setattr(p.memory, "enabled", False))
     for n in range(4):
         michel.turn(says=f"Line {n}")
+    michel.pauses()
     turn = michel.turn(_look("About you: Family", "This conversation"))
     assert turn.answers[0].startswith("Family:\n- Married to Sara\n- Two kids\n\nThis conversation:\n[")
     assert "Line 0" in turn.answers[0] and "its first 4 messages aren't shown" in turn.before
@@ -411,6 +415,7 @@ def test_a_person_reaches_only_their_own_facts_and_their_own_conversation(michel
     joe.knows("about_you", "Family", "Has a sister, Maro")
     for _ in range(3):
         joe.turn(says="Joe's own line")
+    joe.pauses()
     [answer] = joe.turn(asked).answers
     assert "- Has a sister, Maro" in answer and "Joe's own line" in answer
     assert "Sara" not in answer and "secret" not in answer

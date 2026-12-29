@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -38,27 +37,6 @@ def test_list_configured_success() -> None:
 def test_add_api_key_empty() -> None:
     r = ProvidersPageService().add_api_key("ws1", "openai", "   ")
     assert not r.ok
-
-
-def test_scan_env_success() -> None:
-    entry = MagicMock()
-    entry.id = "wid"
-    entry.path = "/tmp/ws"
-    store = MagicMock()
-    store.import_detected_env_keys.return_value = 2
-    with (
-        patch(
-            "hirocli.admin.features.providers.service.resolve_workspace",
-            return_value=(entry, None),
-        ),
-        patch(
-            "hirocli.admin.features.providers.service.CredentialStore",
-            return_value=store,
-        ) as CS,
-    ):
-        r = ProvidersPageService().scan_environment_for_keys("ws1")
-    assert r.ok and r.data == 2
-    CS.assert_called_once_with(Path("/tmp/ws"), "wid")
 
 
 def test_set_local_endpoint_blank_fails() -> None:

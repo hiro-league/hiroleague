@@ -30,6 +30,7 @@ _ADMIN = ("hirocli.admin_svelte.api", "hirocli.admin_svelte.static_server", "hir
 # What ``_main`` and the parts it launches import when they run
 _PARTS = (
     "hirocli.runtime.agent_manager",
+    "hirocli.runtime.ai_traces",
     "hirocli.runtime.builtin_gateway",
     "hirocli.runtime.delivery",
     "hirocli.runtime.log_keeping",

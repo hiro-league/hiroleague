@@ -6,27 +6,34 @@ change comes back as ``ok: false`` with the reason for people.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Callable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
+from fastapi.responses import FileResponse
 from hiro_commons.log import Logger
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from hirocli.admin_svelte.deps import WorkspaceIdDep
+from hirocli.admin_svelte.photo_decode import _decode_photo_data_url
 from hirocli.admin_svelte.result_payload import api_failure
 from hirocli.admin_svelte.routes.auth import cookie_name
 from hirocli.domain.admin_sign_in import session_hash
 from hirocli.domain.people import PeopleError
-from hirocli.domain.workspace import WorkspaceError
+from hirocli.domain.people_photos import photo_path
+from hirocli.domain.workspace import WorkspaceError, resolve_workspace
 from hirocli.admin_svelte.routes.extensions import _live_manager
 from hirocli.admin.features.extensions.service import ExtensionService
 from hirocli.tools.people import (
     AccessListTool,
     PeopleListTool,
     PersonAddTool,
+    PersonPhotoRemoveTool,
+    PersonPhotoTool,
     PersonRemoveTool,
     PersonSignInRemoveTool,
     PersonSignInTool,
@@ -52,6 +59,7 @@ class PersonBody(BaseModel):
     whatsapp: str = ""
     whatsapp_reminders: bool = True
     hiro_writes_first: bool | None = None  # None = not chosen: an Owner yes, anyone else no
+    replies_with: str = ""  # "" = as the house's setting says
 
 
 class PersonPatch(BaseModel):
@@ -61,6 +69,11 @@ class PersonPatch(BaseModel):
     whatsapp: str | None = None
     whatsapp_reminders: bool | None = None
     hiro_writes_first: bool | None = None
+    replies_with: str | None = None
+
+
+class PhotoBody(BaseModel):
+    data_url: str
 
 
 class SignInBody(BaseModel):
@@ -111,7 +124,7 @@ async def add_person(body: PersonBody, workspace_id: WorkspaceIdDep) -> Any:
         lambda: PersonAddTool().execute(
             name=body.name, role_ids=body.role_ids, calls_them=body.calls_them, whatsapp=body.whatsapp,
             whatsapp_reminders=body.whatsapp_reminders, hiro_writes_first=body.hiro_writes_first,
-            workspace=workspace_id,
+            replies_with=body.replies_with, workspace=workspace_id,
         ),
     )
 
@@ -128,7 +141,7 @@ async def update_person(person_id: str, body: PersonPatch, workspace_id: Workspa
             whatsapp=body.whatsapp,
             whatsapp_reminders=body.whatsapp_reminders,
             hiro_writes_first=body.hiro_writes_first,
-            workspace=workspace_id,
+            replies_with=body.replies_with, workspace=workspace_id,
         ),
     )
 
@@ -136,6 +149,40 @@ async def update_person(person_id: str, body: PersonPatch, workspace_id: Workspa
 @people_router.delete("/people/{person_id}")
 async def remove_person(person_id: str, workspace_id: WorkspaceIdDep) -> Any:
     return await _call("remove the person", lambda: PersonRemoveTool().execute(person=person_id, workspace=workspace_id))
+
+
+@people_router.get("/people/{person_id}/photo")
+async def person_photo(person_id: str, workspace_id: WorkspaceIdDep) -> Response:
+    """Their photo. Its address carries which photo it is (``?v=``), so a browser keeps each one for good."""
+
+    def find() -> Path | None:
+        return photo_path(Path(resolve_workspace(workspace_id)[0].path), person_id)
+
+    path = await run_in_threadpool(find)
+    if path is None:
+        return api_failure("They have no photo.", 404)
+    return FileResponse(path, media_type="image/webp", headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
+
+@people_router.put("/people/{person_id}/photo")
+async def set_person_photo(person_id: str, body: PhotoBody, workspace_id: WorkspaceIdDep) -> Any:
+    try:
+        image = _decode_photo_data_url(body.data_url)
+    except ValueError as exc:
+        return api_failure(str(exc))
+    return await _call(
+        "save the photo",
+        lambda: PersonPhotoTool().execute(
+            person=person_id, photo_base64=base64.b64encode(image).decode("ascii"), workspace=workspace_id
+        ),
+    )
+
+
+@people_router.delete("/people/{person_id}/photo")
+async def remove_person_photo(person_id: str, workspace_id: WorkspaceIdDep) -> Any:
+    return await _call(
+        "remove the photo", lambda: PersonPhotoRemoveTool().execute(person=person_id, workspace=workspace_id)
+    )
 
 
 @people_router.put("/people/{person_id}/sign-in")

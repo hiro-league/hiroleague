@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -37,9 +38,10 @@ from hiro_channel_sdk import ExtensionRequestError
 from hiro_commons.log import Logger
 from pydantic import ValidationError
 
+from ..domain.character import default_character_own_profiles
 from ..domain.credential_store import CredentialStore
 from ..domain.discovered_models import (
-    DISCOVERABLE_LOCAL_PROVIDERS,
+    LOCAL_SERVERS,
     LocalServerError,
     list_discovered_models,
     local_server_url,
@@ -88,6 +90,9 @@ class AiProfilesListResult:
     uses: dict[str, str | None] = field(default_factory=dict)
     # Phase 7b step 5: Hiro's own jobs (services/ai_ask.job_rows).
     jobs: list[dict[str, Any]] = field(default_factory=list)
+    # The profiles Hiro holds itself ("ai", "voice"): while there are any, they come before the picks for its chat
+    # and its voice (domain/character.default_character_own_profiles)
+    hiro_own: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -203,7 +208,12 @@ class AiProfilesListTool(Tool):
         prefs = _prefs(path)
         store = CredentialStore(path, wid)
         rows = profile_rows(path, prefs, store)
-        return AiProfilesListResult(profiles=rows, uses=dict(prefs.ai.uses), jobs=job_rows(path, prefs, store))
+        return AiProfilesListResult(
+            profiles=rows,
+            uses=dict(prefs.ai.uses),
+            jobs=job_rows(path, prefs, store),
+            hiro_own=default_character_own_profiles(path),
+        )
 
 
 class AiProfileRestoreDefaultTool(Tool):
@@ -465,25 +475,57 @@ async def refresh_extension_uses(manager: Any, extension_id: str | None = None) 
     return result
 
 
+# How long a local server's answer stands for the pages that only watch it: however many are open, the server is asked
+# about twice a minute at most (each asks every half minute). A person's own Check always asks.
+ANSWER_KEPT_S = 25.0
+
+
+@dataclass(frozen=True)
+class _Answer:
+    at: float  # time.monotonic()
+    checked_at: str
+    error: str | None
+
+
+_answers: dict[tuple[str, str, str], _Answer] = {}  # (workspace, kind, address) → its last answer
+
+
+def _with_models(result: LocalServerCheckResult, path: Path) -> LocalServerCheckResult:
+    """The models it said last (kept while it is off), with what the core loaded on it."""
+    from ..services.ai_ask.local_servers import loaded_by_core
+
+    ours = loaded_by_core(path, result.provider_id)  # only this process's (the server's, when the admin asks)
+    result.models = [
+        {**_model_row(m), "loaded_by_core": m.name in ours, "idle_s": int(ours[m.name]) if m.name in ours else None}
+        for m in list_discovered_models(path, result.provider_id)
+    ]
+    return result
+
+
 class LocalServerCheckTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "local_server_check"
     description = (
-        "Check a local model server (lm_studio or ollama): up or down, its models (which are loaded, which "
+        "Check a local model server (lm_studio, ollama or audio_cpp): up or down, its models (which are loaded, which "
         "the core loaded), its settings; the model list is kept so AI profiles can point at them. Optionally "
         "save its address first. Offline is a normal result."
     )
     params = {
-        "provider_id": ToolParam(str, "lm_studio or ollama"),
+        "provider_id": ToolParam(str, "lm_studio, ollama or audio_cpp"),
         "base_url": ToolParam(str, "Save this address first (e.g. http://192.168.1.90:1234)", required=False),
+        "fresh": ToolParam(
+            bool, "Ask the server now (default); false takes its answer of the last moments", required=False
+        ),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
     def execute(
-        self, provider_id: str, base_url: str | None = None, workspace: str | None = None
+        self,
+        provider_id: str,
+        base_url: str | None = None,
+        fresh: bool = True,
+        workspace: str | None = None,
     ) -> LocalServerCheckResult:
-        from ..services.ai_ask.local_servers import loaded_by_core
-
         wid, path = _workspace(workspace)
         pid = _local_kind(provider_id)
         store = CredentialStore(path, wid)
@@ -503,30 +545,36 @@ class LocalServerCheckTool(Tool):
         if not result.base_url:
             result.state, result.error = "no_address", "no address set"
             return result
+        spot = (str(path), pid, result.base_url)
+        before = _answers.get(spot)
+        if before is not None and not fresh and time.monotonic() - before.at < ANSWER_KEPT_S:
+            result.checked_at, result.error = before.checked_at, before.error
+            result.state, result.online = ("down", False) if before.error else ("up", True)
+            return _with_models(result, path)
+        error = None
+        # Said when it starts and when it ends, not at every check: an open Providers page checks on its own
         try:
             models = probe_local_models(pid, result.base_url)
         except LocalServerError as exc:
+            error = str(exc)
             # Why: the Providers page checks both kinds on every visit, so a machine with neither installed
             # (only the catalog's default address) is the normal case, not a problem: DEBUG, kept out of
             # `hiro logs problems`. A server the person gave an address of their own that stops answering
             # went wrong: WARNING.
-            if result.configured:
+            if before is not None and before.error:
+                log.debug(f"Local server still not reached — {pid}", error=error, base_url=result.base_url)
+            elif result.configured:
                 log.warning(f"⚠️ Local server not reached — {pid} · offline", error=str(exc), base_url=result.base_url)
             else:
                 log.debug(f"Local server not running — {pid} · not set up", error=str(exc), base_url=result.base_url)
             result.state, result.error = "down", str(exc)
         else:
             save_discovered_models(path, pid, models)
-            log.info(f"✅ Local server checked — {pid} · {len(models)} models", base_url=result.base_url)
+            say = log.info if before is None or before.error else log.debug
+            say(f"✅ Local server checked — {pid} · {len(models)} models", base_url=result.base_url)
             result.state, result.online = "up", True
-        # Offline: what it said last time stays offered.
-        kept = list_discovered_models(path, pid)
-        ours = loaded_by_core(path, pid)  # only this process's (the server's, when the admin asks)
-        result.models = [
-            {**_model_row(m), "loaded_by_core": m.name in ours, "idle_s": int(ours[m.name]) if m.name in ours else None}
-            for m in kept
-        ]
-        return result
+        _answers[spot] = _Answer(time.monotonic(), result.checked_at, error)
+        return _with_models(result, path)
 
 
 class LocalServerSetTool(Tool):
@@ -537,7 +585,7 @@ class LocalServerSetTool(Tool):
         "the core loaded is unloaded, the context and batch it loads them with (LM Studio)"
     )
     params = {
-        "provider_id": ToolParam(str, "lm_studio or ollama"),
+        "provider_id": ToolParam(str, "lm_studio, ollama or audio_cpp"),
         "base_url": ToolParam(str, "Its address (one per kind)", required=False),
         "unload_idle_min": ToolParam(int, "Unload a model the core loaded after this many idle minutes", required=False),
         "context": ToolParam(int, "Context length the core loads models with (a profile's num_ctx wins)", required=False),
@@ -576,8 +624,8 @@ class LocalServerSetTool(Tool):
 
 def _local_kind(provider_id: str) -> str:
     pid = (provider_id or "").strip()
-    if pid not in DISCOVERABLE_LOCAL_PROVIDERS:
-        raise ValueError(f"provider_id must be one of {', '.join(DISCOVERABLE_LOCAL_PROVIDERS)}")
+    if pid not in LOCAL_SERVERS:
+        raise ValueError(f"provider_id must be one of {', '.join(LOCAL_SERVERS)}")
     return pid
 
 

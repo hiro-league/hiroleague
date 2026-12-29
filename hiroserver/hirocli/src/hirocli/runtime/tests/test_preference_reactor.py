@@ -14,6 +14,8 @@ from hirocli.domain.events import (
     get_domain_event_bus,
 )
 from hirocli.domain.preferences import (
+    ListenPreferences,
+    ListenProfile,
     ChatPreferences,
     LLMPreferences,
     WorkspacePreferences,
@@ -52,8 +54,8 @@ def _publish(workspace_path: Path, changes: dict[str, tuple[object, object]]) ->
 
 
 def test_select_changes_exact_leaf_match() -> None:
-    changes = {"llm.default_stt": (None, "openai:gpt-4o-transcribe")}
-    assert _select_changes_for_prefix(changes, "llm.default_stt") == changes
+    changes = {"llm.listen_profile": (None, "a")}
+    assert _select_changes_for_prefix(changes, "llm.listen_profile") == changes
 
 
 def test_select_changes_below_prefix() -> None:
@@ -76,7 +78,7 @@ def test_select_changes_above_prefix() -> None:
 
 def test_select_changes_unrelated_path() -> None:
     changes = {"media.input.voice": (True, False)}
-    assert _select_changes_for_prefix(changes, "llm.default_stt") == {}
+    assert _select_changes_for_prefix(changes, "llm.listen_profile") == {}
 
 
 # ---------------------------------------------------------------------------
@@ -85,17 +87,21 @@ def test_select_changes_unrelated_path() -> None:
 
 
 def test_compute_effective_changes_only_real_diffs() -> None:
+    profile = ListenProfile(label="L", model="openai:gpt-transcribe")
+    listen = ListenPreferences(profiles={"a": profile, "b": profile})
     old = WorkspacePreferences(
-        llm=LLMPreferences(default_stt="openai:gpt-4o-transcribe"),
+        llm=LLMPreferences(listen_profile="a"),
+        listen=listen,
         chat=ChatPreferences(max_messages=6),
     )
     new = WorkspacePreferences(
-        llm=LLMPreferences(default_stt="openai:gpt-4o-mini-transcribe"),
+        llm=LLMPreferences(listen_profile="b"),
+        listen=listen,
         chat=ChatPreferences(max_messages=6),
     )
     changes = compute_effective_changes(old, new)
     assert changes == {
-        "llm.default_stt": ("openai:gpt-4o-transcribe", "openai:gpt-4o-mini-transcribe"),
+        "llm.listen_profile": ("a", "b"),
     }
 
 
@@ -124,10 +130,10 @@ async def test_reaction_fires_for_matching_prefix(tmp_path: Path) -> None:
 
     reactor = PreferenceReactor(tmp_path)
     try:
-        reactor.on_change("llm.default_stt", handler, key="t.stt", debounce_ms=10)
-        _publish(tmp_path, {"llm.default_stt": ("a", "b")})
+        reactor.on_change("llm.listen_profile", handler, key="t.stt", debounce_ms=10)
+        _publish(tmp_path, {"llm.listen_profile": ("a", "b")})
         await asyncio.sleep(0.08)
-        assert received == [{"llm.default_stt": ("a", "b")}]
+        assert received == [{"llm.listen_profile": ("a", "b")}]
     finally:
         reactor.close()
 
@@ -141,7 +147,7 @@ async def test_reaction_skipped_for_other_paths(tmp_path: Path) -> None:
 
     reactor = PreferenceReactor(tmp_path)
     try:
-        reactor.on_change("llm.default_stt", handler, key="t.stt", debounce_ms=10)
+        reactor.on_change("llm.listen_profile", handler, key="t.stt", debounce_ms=10)
         _publish(tmp_path, {"media.input.voice": (True, False)})
         await asyncio.sleep(0.05)
         assert fired == []
@@ -158,14 +164,14 @@ async def test_reaction_filters_by_workspace(tmp_path: Path) -> None:
 
     reactor = PreferenceReactor(tmp_path)
     try:
-        reactor.on_change("llm.default_stt", handler, key="t.stt", debounce_ms=10)
+        reactor.on_change("llm.listen_profile", handler, key="t.stt", debounce_ms=10)
         other = tmp_path / "other"
         other.mkdir()
-        _publish(other, {"llm.default_stt": ("a", "b")})
+        _publish(other, {"llm.listen_profile": ("a", "b")})
         await asyncio.sleep(0.05)
         assert fired == []
 
-        _publish(tmp_path, {"llm.default_stt": ("a", "b")})
+        _publish(tmp_path, {"llm.listen_profile": ("a", "b")})
         await asyncio.sleep(0.05)
         assert fired == [tmp_path]
     finally:
@@ -181,14 +187,14 @@ async def test_reaction_debounces_burst(tmp_path: Path) -> None:
 
     reactor = PreferenceReactor(tmp_path)
     try:
-        reactor.on_change("llm.default_stt", handler, key="t.stt", debounce_ms=80)
-        _publish(tmp_path, {"llm.default_stt": ("a", "b")})
-        _publish(tmp_path, {"llm.default_stt": ("b", "c")})
-        _publish(tmp_path, {"llm.default_stt": ("c", "d")})
+        reactor.on_change("llm.listen_profile", handler, key="t.stt", debounce_ms=80)
+        _publish(tmp_path, {"llm.listen_profile": ("a", "b")})
+        _publish(tmp_path, {"llm.listen_profile": ("b", "c")})
+        _publish(tmp_path, {"llm.listen_profile": ("c", "d")})
         await asyncio.sleep(0.2)
         assert len(calls) == 1
         # Latest write wins for the (old, new) tuple at the same path.
-        assert calls[0]["llm.default_stt"] == ("c", "d")
+        assert calls[0]["llm.listen_profile"] == ("c", "d")
     finally:
         reactor.close()
 
@@ -202,7 +208,7 @@ async def test_reaction_skipped_when_no_effective_changes(tmp_path: Path) -> Non
 
     reactor = PreferenceReactor(tmp_path)
     try:
-        reactor.on_change("llm.default_stt", handler, key="t.stt", debounce_ms=10)
+        reactor.on_change("llm.listen_profile", handler, key="t.stt", debounce_ms=10)
         _publish(tmp_path, {})
         await asyncio.sleep(0.05)
         assert fired == []
@@ -221,10 +227,10 @@ async def test_handler_exception_does_not_break_subsequent_runs(tmp_path: Path) 
 
     reactor = PreferenceReactor(tmp_path)
     try:
-        reactor.on_change("llm.default_stt", handler, key="t.stt", debounce_ms=10)
-        _publish(tmp_path, {"llm.default_stt": ("a", "b")})
+        reactor.on_change("llm.listen_profile", handler, key="t.stt", debounce_ms=10)
+        _publish(tmp_path, {"llm.listen_profile": ("a", "b")})
         await asyncio.sleep(0.05)
-        _publish(tmp_path, {"llm.default_stt": ("b", "c")})
+        _publish(tmp_path, {"llm.listen_profile": ("b", "c")})
         await asyncio.sleep(0.05)
         assert seen == ["b", "c"]
     finally:

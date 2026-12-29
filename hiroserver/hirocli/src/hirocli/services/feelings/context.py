@@ -44,9 +44,10 @@ class FeelingContext:
 
 
 def context_of(workspace_path: Path, *, conversation_id: int | None, user_id: int | None, character_id: str,
-               leave_out: str = "", user_name: str = "") -> FeelingContext:
+               leave_out: str = "", before: int | None = None, user_name: str = "") -> FeelingContext:
     """The context of a feeling picked in a conversation (blocking): ``leave_out`` is the external id of the message
-    being judged, read on its own; ``user_name`` is what the owner's own chat user is called (``memory.user_name``);
+    being judged, read on its own, and ``before`` the row the conversation is read up to (the reply whose feeling is
+    picked, kept already); ``user_name`` is what the owner's own chat user is called (``memory.user_name``);
     with no ``user_id``, the conversation's own person. A part nobody set is left out: the pick goes on with less."""
     from ...domain.character import load_character_from_disk
     from ...domain.data_store import data_db_path, ensure_data_db, person_of_chat_user
@@ -73,8 +74,8 @@ def context_of(workspace_path: Path, *, conversation_id: int | None, user_id: in
         with opened(str(data_db_path(workspace_path))) as conn:
             rows = conn.execute(
                 "SELECT sender_type, body FROM messages WHERE channel_id = ? AND external_id != ? "
-                "ORDER BY id DESC LIMIT ?",
-                (conversation_id, leave_out, HISTORY),
+                "AND (? IS NULL OR id < ?) ORDER BY id DESC LIMIT ?",
+                (conversation_id, leave_out, before, before, HISTORY),
             ).fetchall()
         turns = [(sender == "user", body.strip()) for sender, body in reversed(rows) if (body or "").strip()]
     return FeelingContext(hiro=hiro, description=(character.description if character else "").strip(),

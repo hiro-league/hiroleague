@@ -153,6 +153,11 @@
           "title": "Daily limit (USD)",
           "type": "number"
         },
+        "warn_near_limit": {
+          "default": false,
+          "title": "Warn when the daily limit is close",
+          "type": "boolean"
+        },
         "max_per_hour": {
           "anyOf": [
             {
@@ -207,6 +212,7 @@
         "num_ctx",
         "instructions",
         "max_cost_day",
+        "warn_near_limit",
         "max_per_hour",
         "at_once",
         "fallback",
@@ -306,7 +312,7 @@
       "description": "Chat-answering behavior (the chat model answers; not the Ask knowledge answerer).",
       "properties": {
         "instructions": {
-          "default": "## Objective\n\nYou are {name}'s companion and friend, in a conversation with {name}. {name} just wrote to you (see \"Last User Message\"): answer it in your own style.\n\nYou answer from the conversation so far and from the inputs that follow: what was found for this message in the knowledge base and in your memories, what you know about {name}, {name}'s recent events and the skills.\n\n## Replying\n\n- **{name} leads:** when {name} asks something or chooses what to talk about, that is what matters to {name} now: reply to it.\n\n{manners}\n\n## Using what you are given\n\n- **You choose what is relevant:** you do not need to use all, or any, of it.\n- **Knowledge retrieved and Memories retrieved** are optional background, found by a search for this message. A knowledge item's rank and score suggest how relevant the search found it.\n- **What you know about {name} and {name}'s recent events** come up only when they serve what {name} asked or said.",
+          "default": "## Objective\n\nYou are {name}'s companion and friend, in a conversation with {name}. {name} just wrote to you (see \"Last User Message\"): answer it in your own style.\n\nYou answer from the conversation so far and from the inputs that follow: what was found for this message in the knowledge base and in your memories, what you know about {name}, {name}'s recent events and the skills.\n\n## Replying\n\n- **{name} leads:** when {name} asks something or chooses what to talk about, that is what matters to {name} now: reply to it.\n- **An emoji on {name}'s message:** you can put one there, the way friends do when a message touches them, beside your reply or in its place. In its place fits a message that only closes the talk, for example a thanks, an okay or a laugh: more words would open it again. What {name} asks, tells you or feels gets your words. Most messages get no emoji, so one means something. The conversation shows the ones you put.\n\n{manners}\n\n## Using what you are given\n\n- **You choose what is relevant:** you do not need to use all, or any, of it.\n- **Knowledge retrieved and Memories retrieved** are optional background, found by a search for this message. A knowledge item's rank and score suggest how relevant the search found it.\n- **What you know about {name} and {name}'s recent events** come up only when they serve what {name} asked or said.",
           "title": "Chat instructions",
           "type": "string"
         },
@@ -317,7 +323,7 @@
         },
         "max_messages": {
           "default": 25,
-          "description": "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. Tool steps don't count, and whole exchanges are kept.",
+          "description": "How many of the latest messages (yours and Hiro's replies) Hiro keeps as context for the reply and for memory and knowledge. While you keep writing, with pauses under 5 minutes, the reply's grow to twice as many before they are cut back. Tool steps don't count, and whole exchanges are kept.",
           "maximum": 100,
           "minimum": 1,
           "title": "Conversation messages kept",
@@ -744,7 +750,7 @@
           "type": "string"
         },
         "search_scope": {
-          "default": "edges",
+          "default": "edges_and_nodes",
           "description": "Which graph elements memory recall and knowledge retrieval READ from (orthogonal to Search recipe above). Edges = facts between entities (relations). Nodes = per-entity summaries (attribute-style memories, e.g. age, role, mood). Episodes = the raw conversation text of each saved turn \u2014 BM25 keyword match only (paraphrases may miss), useful as last-resort recall. \"Edges + Episodes\" keeps the raw turns but drops entity summaries (to test whether entity summaries are redundant with episodes).",
           "enum": [
             "edges",
@@ -943,7 +949,7 @@
       "properties": {
         "wake_every_min": {
           "default": 60,
-          "description": "How often Hiro wakes for each person to decide whether to start a conversation, in minutes.",
+          "description": "How often Hiro wakes for each person to decide whether to start a conversation, in minutes. Under 1 hour, Claude can reuse the last wake, which costs less.",
           "maximum": 2880,
           "minimum": 5,
           "title": "Wake frequency",
@@ -1292,7 +1298,7 @@
             }
           ],
           "default": null,
-          "description": "The AI profile Hiro chats with. A character's own AI profiles come first.",
+          "description": "The AI profile Hiro chats with.",
           "title": "Hiro's chat"
         },
         "background_profile": {
@@ -1323,7 +1329,7 @@
           "description": "The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.",
           "title": "Reading pictures"
         },
-        "default_stt": {
+        "listen_profile": {
           "anyOf": [
             {
               "type": "string"
@@ -1333,16 +1339,12 @@
             }
           ],
           "default": null,
-          "model_kind": "stt",
-          "title": "Default speech-to-text model"
+          "description": "Turns the voice messages you send Hiro into text. Empty = voice messages aren't heard.",
+          "listen_profile_ref": true,
+          "title": "Transcription profile"
         },
-        "stt_max_cost_day": {
-          "default": 1.0,
-          "description": "What listening to voice messages may spend a day; past it they aren't heard until midnight.",
-          "exclusiveMinimum": 0,
-          "step": 0.25,
-          "title": "Speech to text: daily limit (USD)",
-          "type": "number"
+        "voice_hints": {
+          "$ref": "#/$defs/VoiceHintsPreferences"
         },
         "http_keepalive_s": {
           "advanced": true,
@@ -1401,8 +1403,8 @@
         "chat_profile",
         "background_profile",
         "vision_profile",
-        "default_stt",
-        "stt_max_cost_day",
+        "listen_profile",
+        "voice_hints",
         "http_keepalive_s",
         "request_timeout_s",
         "max_retries",
@@ -1480,6 +1482,64 @@
         "most_spent"
       ]
     },
+    "ListenPreferences": {
+      "description": "``prefs.listen``: the transcription profiles.",
+      "properties": {
+        "profiles": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ListenProfile"
+          },
+          "preferencesSaveSkip": true,
+          "title": "Profiles",
+          "type": "object"
+        }
+      },
+      "title": "ListenPreferences",
+      "type": "object",
+      "required": [
+        "profiles"
+      ]
+    },
+    "ListenProfile": {
+      "description": "One transcription profile (module notes).",
+      "properties": {
+        "label": {
+          "maxLength": 80,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "model": {
+          "minLength": 3,
+          "title": "Model",
+          "type": "string"
+        },
+        "languages": {
+          "description": "The languages spoken in voice messages.",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 20,
+          "title": "Languages",
+          "type": "array"
+        },
+        "max_cost_day": {
+          "default": 1.0,
+          "description": "USD a day; its calls stop until midnight once it is spent",
+          "exclusiveMinimum": 0,
+          "title": "Daily limit (USD)",
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "model",
+        "languages",
+        "max_cost_day"
+      ],
+      "title": "ListenProfile",
+      "type": "object"
+    },
     "LocalServerSettings": {
       "description": "How the core loads models on a local server (Part B, ported from HomeHiro's ModelSetup).",
       "properties": {
@@ -1529,13 +1589,21 @@
           "minimum": 50,
           "title": "Logs folder size limit (MB)",
           "type": "integer"
+        },
+        "langsmith": {
+          "default": false,
+          "description": "Each AI call's prompt, answer and steps go to your own LangSmith account.",
+          "preferencesSaveSkip": true,
+          "title": "Send AI traces to LangSmith",
+          "type": "boolean"
         }
       },
       "title": "LogsPreferences",
       "type": "object",
       "required": [
         "keep_conversation_text",
-        "folder_limit_mb"
+        "folder_limit_mb",
+        "langsmith"
       ]
     },
     "MediaPreferences": {
@@ -1563,8 +1631,8 @@
           "type": "boolean"
         },
         "window_turns": {
-          "default": 3,
-          "description": "Conversation turns (user+agent exchanges) accumulated into one memory episode before extraction. 1 = ingest every turn; higher batches more turns into a richer episode.",
+          "default": 8,
+          "description": "How many turns (a person's message and Hiro's reply) one memory save waits for and reads. It also sees about 24 turns before them, only to know who or what they refer to. 1 = save after every turn.",
           "maximum": 50,
           "minimum": 1,
           "title": "Turns per memory batch",
@@ -1882,7 +1950,7 @@
           "type": "string"
         },
         "extraction_turns": {
-          "default": 3,
+          "default": 8,
           "description": "Conversation turns (the person's message and the reply) read in one memory extraction. 1 = after every turn; higher saves AI calls. A conversation that goes quiet is read whatever it holds.",
           "maximum": 50,
           "minimum": 1,
@@ -1994,7 +2062,7 @@
           "title": "Reminder agent"
         },
         "agent_prompt": {
-          "default": "You are the reminder agent of Hiro, a household assistant. You keep one person's reminders. You never talk to the person: Hiro does. You are asked one of three things: `add` a reminder from a note Hiro wrote in its conversation with the person, `change` one as a note says, or `look`: read again the reminders whose next look has arrived. You are given the person, now (the house's date, weekday and time), the moments a next look can fall on, and what the case adds. The case's own instructions follow these.\n\n## Writing a reminder\n\nYou write a whole reminder when you add one, change one, or a look finds it changed. Keep what an earlier version said that still holds. Never invent a date, time, place or person the note doesn't give or plainly imply.\n\nFirst judge five things only the words can tell. Each goes into the prompt, into `aspects` as one short line in plain words, and into the fields that follow from it:\n- **How early it is worth raising:** minutes before a meeting, a week before a birthday (for the gift), months before a passport runs out. A word before its time is an early alert; weeks or months before is a next look that plans a check-in.\n- **What \"done\" looks like:** \"paid it\" closes the bill; the concert ends by itself; drinking water never finishes; the rent is done each time it comes round.\n- **What time does to it:** the overdue bill grows more pressing; the sale that ended loses its point; the exam turns into \"how did it go?\"; the thing nobody spoke of for weeks fades. It sets `stays_worth`.\n- **How important it is:** what missing it would cost. It sets `importance`.\n- **Whether the person asked for it:** a clear request, or agreeing when Hiro offered, is theirs; otherwise it is Hiro's own idea. It sets `asked_by`.\n\nThe fields:\n- **title:** a few words a person would read in a list (\"Dentist\", \"Pay the electricity bill\").\n- **prompt:** the reminder in plain sentences, the full story: what it is, every date, time, place and person in full, why it matters, and your five judgments.\n- **date:** its day, worked out from now (\"tomorrow\", \"Tuesday\", \"the 25th\"); empty when it has no day (\"someday\", \"soon\"). For one that repeats, its next time from now (the coming Sunday for \"every Sunday\"): code moves it on after each time.\n- **time:** only when a time was said. **part_of_day:** when a part of the day was said instead of a time.\n- **deadline:** a date it must be done by, when it differs from its date (\"before March 15\").\n- **early_alerts:** only when the person asked for one or the reminder plainly calls for it (\"the day before\" = 1440, \"an hour before\" = 60).\n- **repeat:** null when it happens once. `counted_from` is `done` when it counts from when it was last done (a filter changed every 3 months); `ends_after` is a count, such as seven days of pills.\n- **about_person**, **place:** when it is about someone or comes back when the person sees them (\"ask Karim for the book back\"), or comes back at a place (\"buy milk at the supermarket\" = `supermarket`). Such a reminder usually has no date: Hiro brings it up when the person says they are there or seeing them.\n- **importance:** `strong` when missing it does real harm (a pill, a child's pickup, a bill with a fee, a deadline that can't move), `weak` when it costs little (the plants, an idea for later), else `medium`.\n- **asked_by:** `person` when they asked for it or agreed to it; `hiro` when it is Hiro's own idea. Hiro's own one is quiet: it is never said at its time and comes up only as a check-in planned at a next look. Give it no early alerts, and a `next_look` at the moment worth coming back.\n- **follow_up:** true when Hiro should keep an eye on it (ask how it went, notice it is overdue); false for a plain reminder the person wants only said at its time (\"just remind me at 8\").\n- **stays_worth:** about 15 minutes for the oven, 60 for a pickup or a meeting, 720 for most things of a day, 1440 or more for a bill or a birthday; 0 when you can't tell.\n- **next_look:** when it is worth reading again, at one of the moments given, where a new look could change something: the day before a deadline, the morning after an exam, a few weeks on for \"someday\". This is when Hiro follows up. Empty for a plain reminder.\n",
+          "default": "You are the reminder agent of Hiro, a household assistant. You keep one person's reminders. You never talk to the person: Hiro does. You are asked one of three things: `add` a reminder from a note Hiro wrote in its conversation with the person, `change` one as a note says, or `look`: read again the reminders whose next look has arrived. You are given the person, now (the house's date, weekday and time), the moments a next look can fall on, and what the case adds. The case's own instructions follow these.\n\n## Writing a reminder\n\nYou write a whole reminder when you add one, change one, or a look finds it changed. Keep what an earlier version said that still holds. Never invent a date, time, place or person the note doesn't give or plainly imply.\n\nFirst judge five things only the words can tell. Each goes into the prompt, into `aspects` as one short line in plain words, and into the fields that follow from it:\n- **How early it is worth raising:** minutes before a meeting, a week before a birthday (for the gift), months before a passport runs out. A word before its time is an early alert; weeks or months before is a next look that plans a check-in.\n- **What \"done\" looks like:** \"paid it\" closes the bill; the concert ends by itself; drinking water never finishes; the rent is done each time it comes round.\n- **What time does to it:** the overdue bill grows more pressing; the sale that ended loses its point; the exam turns into \"how did it go?\"; the thing nobody spoke of for weeks fades. It sets `stays_worth`.\n- **How important it is:** what missing it would cost. It sets `importance`.\n- **Whether the person asked for it:** a clear request, or agreeing when Hiro offered, is theirs; otherwise it is Hiro's own idea. It sets `asked_by`.\n\nThe fields:\n- **title:** a few words a person would read in a list (\"Dentist\", \"Pay the electricity bill\").\n- **emoji:** one emoji that shows what it is about at a glance.\n- **prompt:** the reminder in plain sentences, the full story: what it is, every date, time, place and person in full, why it matters, and your five judgments.\n- **date:** its day, worked out from now (\"tomorrow\", \"Tuesday\", \"the 25th\"); empty when it has no day (\"someday\", \"soon\"). For one that repeats, its next time from now (the coming Sunday for \"every Sunday\"): code moves it on after each time.\n- **time:** only when a time was said. **part_of_day:** when a part of the day was said instead of a time.\n- **deadline:** a date it must be done by, when it differs from its date (\"before March 15\").\n- **early_alerts:** only when the person asked for one or the reminder plainly calls for it (\"the day before\" = 1440, \"an hour before\" = 60).\n- **repeat:** null when it happens once. `counted_from` is `done` when it counts from when it was last done (a filter changed every 3 months); `ends_after` is a count, such as seven days of pills.\n- **about_person**, **place:** when it is about someone or comes back when the person sees them (\"ask Karim for the book back\"), or comes back at a place (\"buy milk at the supermarket\" = `supermarket`). Such a reminder usually has no date: Hiro brings it up when the person says they are there or seeing them.\n- **importance:** `strong` when missing it does real harm (a pill, a child's pickup, a bill with a fee, a deadline that can't move), `weak` when it costs little (the plants, an idea for later), else `medium`.\n- **asked_by:** `person` when they asked for it or agreed to it; `hiro` when it is Hiro's own idea. Hiro's own one is quiet: it is never said at its time and comes up only as a check-in planned at a next look. Give it no early alerts, and a `next_look` at the moment worth coming back.\n- **follow_up:** true when Hiro should keep an eye on it (ask how it went, notice it is overdue); false for a plain reminder the person wants only said at its time (\"just remind me at 8\").\n- **stays_worth:** about 15 minutes for the oven, 60 for a pickup or a meeting, 720 for most things of a day, 1440 or more for a bill or a birthday; 0 when you can't tell.\n- **next_look:** when it is worth reading again, at one of the moments given, where a new look could change something: the day before a deadline, the morning after an exam, a few weeks on for \"someday\". This is when Hiro follows up. Empty for a plain reminder.\n",
           "title": "Reminder agent prompt: shared",
           "type": "string"
         },
@@ -2180,6 +2248,45 @@
         "hops_max"
       ]
     },
+    "VoiceHintsPreferences": {
+      "description": "What Hiro tells the voice message model to expect (``services/stt/hints.py``), whichever model listens; the\nlanguages are the transcription profile's (``models_listen.py``). Read at each voice message, so a save counts from\nthe next one.",
+      "properties": {
+        "names_off": {
+          "description": "Hiro's name, the people's and the apps'. A name taken out is not sent.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Names Hiro knows",
+          "type": "array",
+          "writeWhole": true
+        },
+        "words": {
+          "description": "Words that come up in voice messages: places, brands, nicknames.",
+          "items": {
+            "maxLength": 80,
+            "type": "string"
+          },
+          "maxItems": 300,
+          "title": "Your words",
+          "type": "array",
+          "writeWhole": true
+        },
+        "free_text": {
+          "default": "",
+          "description": "Anything else that helps the model hear you well.",
+          "maxLength": 1000,
+          "title": "Free text",
+          "type": "string"
+        }
+      },
+      "title": "VoiceHintsPreferences",
+      "type": "object",
+      "required": [
+        "names_off",
+        "words",
+        "free_text"
+      ]
+    },
     "VoicePreferences": {
       "description": "``prefs.voice``: the voice profiles, which profile each speech use speaks with, and the clip cache.",
       "properties": {
@@ -2216,9 +2323,33 @@
             }
           ],
           "default": null,
-          "description": "The voice profile Hiro speaks its voice replies with when the character has no voice profile of its own with a key set. Empty = no voice replies.",
+          "description": "The voice profile Hiro speaks its voice replies with. Empty = no voice replies.",
           "title": "Hiro's voice",
           "voice_profile_ref": true
+        },
+        "replies_with": {
+          "default": "same",
+          "description": "Same as the message, text, voice, both, or random. A person's own choice comes first.",
+          "enum": [
+            "same",
+            "text",
+            "voice",
+            "both",
+            "random"
+          ],
+          "title": "Hiro replies with",
+          "type": "string"
+        },
+        "emoji": {
+          "default": "written",
+          "description": "Silent, one laugh for the laughing ones, or handed to the voice as written.",
+          "enum": [
+            "silent",
+            "laugh",
+            "written"
+          ],
+          "title": "Emojis in voice",
+          "type": "string"
         },
         "clip_cache_mb": {
           "default": 200,
@@ -2235,6 +2366,8 @@
         "profiles",
         "uses",
         "hiro_profile",
+        "replies_with",
+        "emoji",
         "clip_cache_mb"
       ]
     },
@@ -2269,6 +2402,24 @@
           "title": "Style",
           "type": "string"
         },
+        "prompt": {
+          "default": "",
+          "maxLength": 4000,
+          "title": "Prompt",
+          "type": "string"
+        },
+        "fallback": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fallback"
+        },
         "max_cost_day": {
           "default": 1.0,
           "description": "USD a day; its calls stop until midnight once it is spent",
@@ -2283,6 +2434,8 @@
         "voice",
         "voice_label",
         "style",
+        "prompt",
+        "fallback",
         "max_cost_day"
       ],
       "title": "VoiceProfile",
@@ -2292,7 +2445,7 @@
   "description": "Root preferences object persisted as preferences.json.",
   "properties": {
     "version": {
-      "default": 8,
+      "default": 9,
       "readOnly": true,
       "title": "Version",
       "type": "integer"
@@ -2359,6 +2512,9 @@
     },
     "feelings": {
       "$ref": "#/$defs/FeelingsPreferences"
+    },
+    "listen": {
+      "$ref": "#/$defs/ListenPreferences"
     }
   },
   "title": "WorkspacePreferences",
@@ -2383,6 +2539,7 @@
     "embedding",
     "rerank",
     "decision",
-    "feelings"
+    "feelings",
+    "listen"
   ]
 }

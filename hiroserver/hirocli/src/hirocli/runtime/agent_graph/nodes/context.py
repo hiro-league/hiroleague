@@ -3,7 +3,8 @@
 Split out of the old monolithic ``ConversationNodes`` (review §1.5). Owns the three
 stateless nodes that prepare the chat-history side of the turn:
 
-- ``trim_history`` — the turn's history from the chat: the latest whole exchanges within ``chat.max_messages``
+- ``trim_history`` — the turn's history from the chat: the latest whole exchanges, from ``chat.max_messages`` up to
+  twice that while the person keeps writing
 - ``context_build`` — append the new user turn to the trimmed history
 - ``compose_context`` — assemble the ephemeral context ``call_model`` puts around the person's message:
   ``turn_context`` before it (the instructions with the clock, the tools' lines) and ``turn_context_after`` after
@@ -12,7 +13,8 @@ stateless nodes that prepare the chat-history side of the turn:
   ``wake_prompt.py``)
 
 Reads ``messages``, ``retrieved_memories``, ``knowledge_sources``, ``user_text`` from state.
-Writes ``messages`` (RemoveAll + the history from the chat), ``turn_context`` and ``turn_context_after``.
+Writes ``messages`` (RemoveAll + the history from the chat), ``turn_context``,
+``turn_context_after`` and ``cache_marks`` (what Claude is asked to keep of the prompt).
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from langchain_core.messages import HumanMessage, RemoveMessage
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langgraph.types import StreamWriter
 
-from .. import chat_history, wake_prompt
+from .. import cache_marks, chat_history, wake_prompt
 from ..context_assembly import (
     ContextAssembler,
     ContextBlock,
@@ -50,7 +52,7 @@ from ..context_assembly import (
 from hiro_memory.ledger import graph_logged, observe
 from ..node_group import NodeGroup
 from ..state import GraphState
-from ....domain.expression import ReplyForm
+from ....domain.expression import FEELING_FIELDS, ReplyForm
 from ....domain.person_memory import Group, Item
 from ...chat_writer import PERSON_NAME_METADATA_KEY
 from ....services.ai_ask.structured import fields_form
@@ -175,6 +177,11 @@ def shown_of(person: TurnPerson, skills: TurnSkills, *, name: str, today: date) 
     }
 
 
+def _name_of(state: GraphState) -> str:
+    """What Hiro calls the turn's person; "" for nobody named."""
+    return str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
+
+
 class ContextNodes(NodeGroup):
     """Stateless context-prep nodes — constructed from ``AgentServices`` only."""
 
@@ -193,12 +200,12 @@ class ContextNodes(NodeGroup):
 
     async def trim_history_node(self, state: GraphState) -> dict[str, Any]:
         """The turn's history, from the chat (Ground B, phase 8: ``chat_history.py``): the conversation's latest
-        whole exchanges within ``chat.max_messages``, Hiro's own messages labelled, past tools one line each, and every
-        exchange since the first skill in use was read, with its text. The skills whose conversation went quiet are
-        ended first (the harness plan, phase 1).
+        whole exchanges, within ``chat.max_messages`` after a pause and up to twice that while the person keeps writing,
+        Hiro's own messages labelled, past tools one line each, and every exchange since the first skill in use was
+        read, with its text. The skills whose conversation went quiet are ended first (the harness plan, phase 1).
 
-        Runs *before* the parallel memory + knowledge branches so both consume the same
-        window (knowledge's history-aware query rewrite must see exactly what memory sees).
+        Runs *before* the parallel memory + knowledge branches: memory's search reads this whole history, and
+        knowledge's query rewrite its last few messages.
         A history that can't be read fails the turn, as a turn that never ran: the person reads that Hiro couldn't
         answer.
         """
@@ -209,7 +216,7 @@ class ContextNodes(NodeGroup):
                                           str(state.get("inbound_id") or ""), self.prefs.history_window(),
                                           frozenset(state.get("live_tools") or []),
                                           character_id=str(state.get("character_id") or ""),
-                                          quiet=self.prefs.quiet_gap(), turn=loaded.current())
+                                          quiet=self.prefs.quiet_gap(), name=_name_of(state), turn=loaded.current())
         log.info("history from the chat - messages=%d", len(history), chat_channel_id=channel_id)
         return {"messages": [RemoveMessage(id=REMOVE_ALL_MESSAGES), *history]}
 
@@ -225,7 +232,10 @@ class ContextNodes(NodeGroup):
         if not text:
             # No usable input — leave messages untouched; call_model will short-circuit.
             return {}
-        return {"messages": [HumanMessage(content=text)]}
+        # The earlier message this one replies to is said above its words, as the history says it of an older one;
+        # ``user_text`` stays the person's own words, which the searches and memory read
+        said = chat_history.reply_note(state.get("routing_metadata"), by_hiro=False)
+        return {"messages": [HumanMessage(content="\n".join([*said, text]))]}
 
     @graph_logged(captures={"decision"}, on_error="raise")
     async def compose_context_node(self, state: GraphState, writer: StreamWriter) -> dict[str, Any]:
@@ -240,7 +250,7 @@ class ContextNodes(NodeGroup):
         if turn is not None:
             turn.looks_up = looks_up
         earlier = turn.earlier if turn is not None and looks_up else []
-        name = str((state.get("routing_metadata") or {}).get(PERSON_NAME_METADATA_KEY) or "")
+        name = _name_of(state)
         if self._wake:
             return self._wake_message(state, person, skills, name=name, today=now.date())
         # Instructions, Knowledge, and Memories are always present (sections render a placeholder when
@@ -259,8 +269,8 @@ class ContextNodes(NodeGroup):
                                             left_out_line(len(earlier), chat_history.began(earlier))),
                                    skills.loaded_names, manners=self.prefs.manners()),
                 tools_block(list(state.get("tool_lines") or [])),
-                # The character's feelings on: the answer's form, its reply with the feeling beside it (Row 1 - Body)
-                output_format_block(fields_form(ReplyForm) if state.get("feelings") else "", name),
+                # The answer's form; the feeling is one of its fields while the mind names it (Row 1 - Body)
+                output_format_block(fields_form(ReplyForm, () if state.get("feelings") else FEELING_FIELDS), name),
                 knowledge_block(sources),
                 memory_block(memories, self.prefs.memory_recall_render(), note=str(state.get("memory_note") or ""),
                              ended=ended),
@@ -288,7 +298,8 @@ class ContextNodes(NodeGroup):
             decision=("composed", source_names),
             output=f"blocks: {source_names} · chars={len(turn_context) + len(after)}",
         )
-        return {"turn_context": turn_context, "turn_context_after": after, "skills_loaded": skills.loaded_ids}
+        return {"turn_context": turn_context, "turn_context_after": after, "skills_loaded": skills.loaded_ids,
+                "cache_marks": cache_marks.for_reply()}
 
     def _wake_message(self, state: GraphState, person: TurnPerson, skills: TurnSkills, *, name: str,
                       today: date) -> dict[str, Any]:
@@ -306,11 +317,13 @@ class ContextNodes(NodeGroup):
             if block is not None
         ]
         message = self._assembler.assemble(blocks=blocks)
+        marks = cache_marks.for_wake(wake_prompt.kept_ends(blocks, self._assembler.assemble),
+                                     self.prefs.wake_every_min())
         source_names = ",".join(block.source for block in sorted(blocks, key=lambda b: b.priority)) or "none"
         observe(input=f"wake{_shown_counts(person, skills)}", decision=("composed", source_names),
                 output=f"blocks: {source_names} · chars={len(message)}")
         return {"messages": [HumanMessage(content=message)], "turn_context": "", "turn_context_after": "",
-                "skills_loaded": skills.loaded_ids,
+                "cache_marks": marks, "skills_loaded": skills.loaded_ids,
                 "turn_shown": shown_of(person, skills, name=name, today=today)}
 
     async def _turn_memories(self, state: GraphState, now: datetime) -> tuple[TurnPerson, TurnSkills]:

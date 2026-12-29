@@ -66,15 +66,15 @@ from hirocli.runtime.app_pictures import picture_named
 from hirocli.runtime.preferences_runtime import features_off
 from hirocli.runtime.sign_in_for_extensions import (
     CODES,
+    AppNotOpen,
     Site,
     app_entry,
     apps_to_open,
     back_url,
     extensions_page,
-    find_site,
     list_sites,
     local_path,
-    sites_for_roles,
+    site_open_to,
 )
 from hirocli.services import home_assistant
 from hirocli.services.home_assistant import HomeAssistantError
@@ -487,14 +487,11 @@ async def sign_in_for(extension: str, request: Request, next: str = "/") -> Redi
     person = await signed_in_person(request)
     if person is None:
         return _to_sign_in_page(extension, next)
-    site = await run_in_threadpool(find_site, _manager(request), _workspace_path(request), extension)
-    if site is None:
-        log.warning("⚠️ Sign-in for an unknown site", extension=extension)
-        return _to_sign_in_page("", "", f"No app called {extension} has a site to go back to.")
     # The same gate as the Apps card (Ground B): a code only for an app the person's roles open
-    if not sites_for_roles([site], person.role_ids):
-        log.warning(f"⚠️ Sign-in for an app their roles don't open — {person.name} · {site.title}", extension=extension)
-        return _to_sign_in_page("", "", f"Your roles don't open {site.title}: ask the owner.")
+    try:
+        site = await run_in_threadpool(site_open_to, _manager(request), _workspace_path(request), person, extension)
+    except AppNotOpen as exc:
+        return _to_sign_in_page("", "", str(exc))
     code = CODES.make_code(site.extension_id, person.person_id)
     log.info(f"⬆️ Signed-in browser sent back — {person.name} · {site.title}", url=site.url)
     return RedirectResponse(back_url(site, code, next, over_https(request)), status_code=303)

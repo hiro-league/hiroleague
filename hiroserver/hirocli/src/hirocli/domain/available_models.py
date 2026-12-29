@@ -3,13 +3,38 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Literal
 
-from .credential_store import CredentialStore
+from .credential_store import CredentialStore, ProviderMetadata
 from .model_catalog import (
     ModelCatalog,
     ModelSpec,
     get_model_catalog,
 )
+
+
+# How long a check that passed says "the key works": past it, a key may have been revoked or run out without a word
+KEY_WORKS_FOR = timedelta(days=7)
+# "" for a provider with no key (a local server)
+KeyStatus = Literal["works", "saved", "refused", ""]
+
+
+def key_status(meta: ProviderMetadata, now: datetime | None = None) -> KeyStatus:
+    """What is known of a saved key: its provider took it lately, refused it, or it is only saved."""
+    if meta.auth_method != "api_key":
+        return ""
+    if meta.refused_at:
+        return "refused"
+    if meta.verified_at and (now or datetime.now(UTC)) - datetime.fromisoformat(meta.verified_at) < KEY_WORKS_FOR:
+        return "works"
+    return "saved"
+
+
+def key_ending(key: str | None) -> str:
+    """What a page may show of a key, so a person can tell which one it is: its last four characters, and nothing of a
+    key so short that four would give much of it away."""
+    return key[-4:] if key and len(key) >= 16 else ""
 
 
 @dataclass
@@ -26,6 +51,9 @@ class ConfiguredProviderSummary:
     has_rerank: bool
     has_decision: bool
     has_image_gen: bool
+    key_status: KeyStatus = ""
+    key_checked_at: str | None = None  # when its provider last took it or refused it
+    key_ending: str = ""  # its last four characters, never more of it
 
 
 class AvailableModelsService:
@@ -66,6 +94,9 @@ class AvailableModelsService:
                     has_rerank=has_rerank,
                     has_decision=has_decision,
                     has_image_gen=has_image_gen,
+                    key_status=key_status(meta),
+                    key_checked_at=meta.refused_at or meta.verified_at,
+                    key_ending=key_ending(self._store.get_api_key(meta.provider_id)),
                 )
             )
         return sorted(summaries, key=lambda s: s.provider_id)

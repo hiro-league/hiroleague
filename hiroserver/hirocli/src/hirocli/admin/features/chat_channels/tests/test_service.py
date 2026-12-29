@@ -15,6 +15,7 @@ from hirocli.domain import skill_uses
 from hirocli.domain.conversation_channel import create_channel
 from hirocli.domain.data_store import ensure_data_db
 from hirocli.domain.message_store import save_message
+from hirocli.domain.people import Person
 
 
 def test_list_no_workspace() -> None:
@@ -24,7 +25,7 @@ def test_list_no_workspace() -> None:
 
 def test_list_success() -> None:
     mock_out = MagicMock()
-    mock_out.channels = [{"id": 1, "name": "General"}]
+    mock_out.channels = [{"id": 1, "name": "General", "user_id": 1}]
     with (
         patch("hirocli.admin.features.chat_channels.service.ConversationChannelListTool") as T,
         patch("hirocli.admin.features.chat_channels.service.min_channel_id", return_value=1),
@@ -32,6 +33,11 @@ def test_list_success() -> None:
             "hirocli.admin.features.chat_channels.service.read_channel_thumbnail_bytes",
             return_value=None,
         ),
+        patch("hirocli.admin.features.chat_channels.service.chat_user_people",
+              return_value={1: Person(person_id="p-sam", name="Sam", role_id="adult")}),
+        patch("hirocli.admin.features.chat_channels.service.photo_version", return_value="18a"),
+        patch("hirocli.admin.features.chat_channels.service.list_people", return_value=[]),
+        patch("hirocli.admin.features.chat_channels.service.chat_user_of", return_value=1),
         patch.object(ChatChannelsService, "_workspace_path", lambda self, _ws: Path(".")),
     ):
         T.return_value.execute.return_value = mock_out
@@ -41,6 +47,11 @@ def test_list_success() -> None:
         {
             "id": 1,
             "name": "General",
+            "user_id": 1,
+            "person_id": "p-sam",
+            "person_name": "Sam",
+            "person_photo": "18a",
+            "mine": True,
             "is_lowest_id_channel": True,
             "photo_data_url": None,
         }

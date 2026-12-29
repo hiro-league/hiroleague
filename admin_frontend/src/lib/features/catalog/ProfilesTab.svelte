@@ -2,14 +2,13 @@
   import type { CatalogTabPreference } from '$lib/preferences/keys';
   export type ProfilesSub = Extract<
     CatalogTabPreference,
-    'profiles' | 'voices' | 'embedders' | 'rerankers' | 'decisions' | 'uses'
+    'profiles' | 'voices' | 'embedders' | 'rerankers' | 'decisions' | 'transcription' | 'uses'
   >;
 </script>
 
 <script lang="ts">
   /**
-   * Catalog → Profiles (Phase 7b): one top tab with three sub-tabs, in this order — AI profiles | Voice
-   * profiles | Uses. Each sub-tab is its own `?tab=` value (profiles, voices, uses), so links into one keep
+   * Catalog → Profiles (Phase 7b): one top tab, a sub-tab per kind of profile, then Uses. Each sub-tab is its own `?tab=` value (profiles, voices, transcription…), so links into one keep
    * working. Designed voices have no sub-tab: they are designed, kept and deleted inside a voice profile's
    * Voice → My voices, where they are used (as in HomeHiro).
    *
@@ -30,7 +29,7 @@
   import VoiceProfileEditorDialog from './voice/VoiceProfileEditorDialog.svelte';
   import VoiceProfilesList from './voice/VoiceProfilesList.svelte';
   import { VoiceController } from './voice/voice-controller.svelte';
-  // Embedding and reranker profiles (preferences embedding.* / rerank.*), and Hiro's four searches.
+  // Embedding, reranker, decision and transcription profiles (preferences), and Hiro's uses of them.
   import RetrievalProfilesList from './retrieval/RetrievalProfilesList.svelte';
   import { retrieval } from './retrieval/retrieval-controller.svelte';
 
@@ -59,6 +58,7 @@
   const subtabs = $derived([
     { id: 'profiles' as const, label: 'AI profiles', count: ai.profiles.length },
     { id: 'voices' as const, label: 'Voice profiles', count: voice.profiles.length },
+    { id: 'transcription' as const, label: 'Transcription profiles', count: retrieval.profiles('listen').length },
     { id: 'embedders' as const, label: 'Embedding profiles', count: retrieval.profiles('embedding').length },
     { id: 'rerankers' as const, label: 'Reranker profiles', count: retrieval.profiles('reranker').length },
     { id: 'decisions' as const, label: 'Decision profiles', count: retrieval.profiles('decision').length },
@@ -93,7 +93,7 @@
         editVoice(r);
         pendingEdit = null;
       } else if (!voice.loading && voice.profiles.length) pendingEdit = null;
-    } else if (active === 'embedders' || active === 'rerankers' || active === 'decisions') {
+    } else if (active === 'transcription' || active === 'embedders' || active === 'rerankers' || active === 'decisions') {
       // Opened from a settings field's "Edit in Catalog → Profiles" link: the list's own Edit opens it.
       pendingEdit = null;
     } else if (active === 'profiles') {
@@ -112,6 +112,8 @@
     <AiProfilesTab {ai} />
   {:else if active === 'voices'}
     <VoiceProfilesList ctrl={voice} onedit={editVoice} onduplicate={duplicateVoice} />
+  {:else if active === 'transcription'}
+    <RetrievalProfilesList kind="listen" />
   {:else if active === 'embedders'}
     <RetrievalProfilesList kind="embedding" />
   {:else if active === 'rerankers'}

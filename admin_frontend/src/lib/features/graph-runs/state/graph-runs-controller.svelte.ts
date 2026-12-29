@@ -114,6 +114,8 @@ export function createGraphRunsPageController(
 
   let offsets: Record<string, number> = {};
   const runsPoller = createPoller(() => poll(), { intervalMs: 2500, pauseWhenHidden: true });
+  /** The newest runs were read once; from then on only what is added is. */
+  let started = false;
   let hasMoreRuns = $state(false);
   let historySkipFromEnd = $state(0);
   let loadingMoreRuns = $state(false);
@@ -323,7 +325,6 @@ export function createGraphRunsPageController(
   }
 
   async function loadInitial() {
-    error = '';
     offsets = {};
     historySkipFromEnd = 0;
     hasMoreRuns = false;
@@ -332,6 +333,8 @@ export function createGraphRunsPageController(
       error = result.error;
       return;
     }
+    error = '';
+    started = true;
     rows = result.rows;
     offsets = result.offsets;
     hasMoreRuns = result.hasMore;
@@ -360,6 +363,8 @@ export function createGraphRunsPageController(
   }
 
   async function poll() {
+    // The first read failed: it is tried again here, since nothing on the page asks for it
+    if (!started) return loadInitial();
     const result = await graphRunsPollLedgerTail(offsets);
     if (!result.ok) return;
     offsets = result.offsets;
@@ -452,10 +457,6 @@ export function createGraphRunsPageController(
     nodeDetailRowId = null;
     traces.resetOpen();
     closeRecall();
-  }
-
-  function refreshMain() {
-    void loadInitial();
   }
 
   function toggleNodeRowSelection(compositeRowId: string) {
@@ -698,7 +699,6 @@ export function createGraphRunsPageController(
     openRunTab,
     openStory,
     closeRunTab,
-    refreshMain,
     loadMoreRuns,
     toggleRunDetailCards,
     toggleNodeRowSelection,

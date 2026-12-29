@@ -53,6 +53,7 @@ from pydantic import ConfigDict, PrivateAttr
 from ...domain.credential_store import providers_generation
 from ..ai_usage import store
 from ..ai_usage.store import HIRO_SOURCE, UsageCall
+from . import limit_warning
 from .usage import PROFILE_KINDS, meter_for, settle_counts_before_reads, why_limited
 
 if TYPE_CHECKING:
@@ -136,7 +137,7 @@ def noting_calls() -> Iterator[list[NotedCall]]:
 @dataclass(frozen=True)
 class Payer:
     """What a model or client was built for: the use, and the profile whose limits hold and that it is filed under.
-    ``profile_kind`` is one of ``usage.PROFILE_KINDS`` (``listen``: speech to text's one limit, ``LISTEN_PAYER``)."""
+    ``profile_kind`` is one of ``usage.PROFILE_KINDS``."""
 
     use: str
     profile_kind: str = "ai"
@@ -153,6 +154,7 @@ def profile_payer(prefs: Any, profile_kind: str, profile_id: str | None, use: st
         "embedding": prefs.embedding.profiles,
         "rerank": prefs.rerank.profiles,
         "decision": prefs.decision.profiles,
+        "listen": prefs.listen.profiles,
         "image": prefs.image_profiles,
     }[profile_kind]
     profile = profiles.get(pid)
@@ -171,28 +173,19 @@ class GateLimitReached(RuntimeError):
 # ------------------------------------------------------------------------------------------------- limits
 
 
-@dataclass(frozen=True)
-class _ListenLimit:
-    """Speech to text's limit, read like a profile's (it has one model, ``llm.default_stt``, and no profile)."""
-
-    max_cost_day: float
-    label: str = "Speech to text"
-
-
 def _live_profile(workspace_path: Path, payer: Payer) -> tuple[Any, float]:
     """The payer's profile as the live preferences hold it now (a changed limit holds from the next call), and what
     a dollar at API prices costs on its plan (1.0 off a plan)."""
     from ...runtime.preferences_runtime import preferences_runtime_for
 
     prefs = preferences_runtime_for(workspace_path).current
-    if payer.profile_kind == "listen":
-        return _ListenLimit(prefs.llm.stt_max_cost_day), 1.0
     profiles: dict[str, Any] = {
         "ai": prefs.ai.profiles,
         "voice": prefs.voice.profiles,
         "embedding": prefs.embedding.profiles,
         "rerank": prefs.rerank.profiles,
         "decision": prefs.decision.profiles,
+        "listen": prefs.listen.profiles,
         "image": prefs.image_profiles,
     }.get(payer.profile_kind, {})
     profile = profiles.get(payer.profile_id)
@@ -249,9 +242,9 @@ def check(workspace_path: Path, payer: Payer, billing: str) -> None:
 
 def billing_of(model_id: str) -> str:
     """Who pays a model's calls: ``local`` for a home server's (free), else ``api`` (a provider's key)."""
-    from ...domain.discovered_models import DISCOVERABLE_LOCAL_PROVIDERS
+    from ...domain.discovered_models import LOCAL_SERVERS
 
-    return "local" if model_id.partition(":")[0] in DISCOVERABLE_LOCAL_PROVIDERS else "api"
+    return "local" if model_id.partition(":")[0] in LOCAL_SERVERS else "api"
 
 
 # One writer for ai_calls in this process (a table written all day has one writer): the calls are written in order,
@@ -264,6 +257,7 @@ _WRITES_LOCK = threading.Lock()
 def count(workspace_path: Path, call: UsageCall, profile_kind: str = "ai") -> Future[None]:
     """Count ``call`` in AI usage and in its profile's meter. Never raises (``store.record`` logs a failure)."""
     meter_for(workspace_path).add(profile_kind, call)
+    limit_warning.after_call(workspace_path, call, profile_kind)
     future = _WRITER.submit(store.record, workspace_path, call)
     with _WRITES_LOCK:
         _WRITES.add(future)
@@ -338,12 +332,15 @@ def record(
     )
 
 
-def token_cost(model_id: str, tokens_in: int, tokens_out: int, cached: int = 0) -> float | None:
-    """A token-priced call's dollars from the catalog; None when the catalog has no price for it."""
+def token_cost(model_id: str, tokens_in: int, tokens_out: int, cached: int = 0, *, wrote_5m: int = 0,
+               wrote_1h: int = 0) -> float | None:
+    """A token-priced call's dollars from the catalog; None when the catalog has no price for it. ``cached``: the
+    input tokens read from what the provider kept; ``wrote_5m`` and ``wrote_1h``: those it was asked to keep."""
     from ...domain.model_catalog import get_model_catalog
 
     estimate = get_model_catalog().estimate_token_usage_cost(
-        model_id=model_id, input_tokens=tokens_in, output_tokens=tokens_out, cached_input_tokens=cached
+        model_id=model_id, input_tokens=tokens_in, output_tokens=tokens_out, cached_input_tokens=cached,
+        cache_write_5m_tokens=wrote_5m, cache_write_1h_tokens=wrote_1h,
     )
     return estimate.estimated_total if estimate.pricing_available else None
 
@@ -364,20 +361,18 @@ def _elapsed_ms(started: float) -> int:
 # ------------------------------------------------------------------------------------------------- chat models
 
 
-def _reply_usage(response: "LLMResult") -> tuple[int, int, int, str]:
-    """(tokens in, tokens out, cached tokens in, the model's own name) of one call's reply."""
+def _reply_usage(response: "LLMResult") -> dict[str, int]:
+    """The tokens of one call's reply, by kind (``hiro_memory.replies.usage_from_metadata``)."""
     from hiro_memory.replies import usage_from_metadata
 
     for generations in response.generations:
         for generation in generations:
-            message = getattr(generation, "message", None)
-            meta = getattr(message, "usage_metadata", None)
+            meta = getattr(getattr(generation, "message", None), "usage_metadata", None)
             if meta:
-                usage = usage_from_metadata(dict(meta))
-                name = str((getattr(message, "response_metadata", None) or {}).get("model_name") or "")
-                return usage.get("input_tokens", 0), usage.get("output_tokens", 0), usage.get("cached_input_tokens", 0), name
+                return usage_from_metadata(dict(meta))
     token_usage = (response.llm_output or {}).get("token_usage") or {}
-    return int(token_usage.get("prompt_tokens") or 0), int(token_usage.get("completion_tokens") or 0), 0, ""
+    return {"input_tokens": int(token_usage.get("prompt_tokens") or 0),
+            "output_tokens": int(token_usage.get("completion_tokens") or 0)}
 
 
 class GateCallback(BaseCallbackHandler):
@@ -408,8 +403,11 @@ class GateCallback(BaseCallbackHandler):
 
     def on_llm_end(self, response: "LLMResult", *, run_id: UUID, **kwargs: Any) -> None:
         started = self._started.pop(run_id, None)
-        tokens_in, tokens_out, cached, _name = _reply_usage(response)
-        cost = token_cost(self._model_id, tokens_in, tokens_out, cached) if self._billing == "api" else 0.0
+        usage = _reply_usage(response)
+        tokens_in, tokens_out = usage.get("input_tokens", 0), usage.get("output_tokens", 0)
+        cost = token_cost(self._model_id, tokens_in, tokens_out, usage.get("cached_input_tokens", 0),
+                          wrote_5m=usage.get("cache_write_5m_tokens", 0),
+                          wrote_1h=usage.get("cache_write_1h_tokens", 0)) if self._billing == "api" else 0.0
         record(
             self._workspace_path, self._payer, kind="question", model_id=self._model_id, billing=self._billing,
             tokens_in=tokens_in, tokens_out=tokens_out, ms=_elapsed_ms(started) if started else 0, cost=cost,

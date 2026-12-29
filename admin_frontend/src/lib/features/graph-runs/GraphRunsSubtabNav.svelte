@@ -3,7 +3,7 @@
    * Graph Runs second-level strip: ledger list + dynamic run inspectors + toolbar.
    * Primary pill tabs live in the page header's `tabs`.
    */
-  import { ChevronDown, ChevronUp, RefreshCw, X } from '@lucide/svelte';
+  import { ChevronDown, ChevronUp, X } from '@lucide/svelte';
   import Subtabs from '$kit/ui/subtabs.svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { cn } from '$lib/utils';
@@ -26,8 +26,7 @@
     onShowRunsOnly,
     onOpenRunTab,
     onCloseRunTab,
-    onToggleRunDetailCards,
-    onRefresh
+    onToggleRunDetailCards
   }: {
     activePane: ActivePane;
     openRunIds: string[];
@@ -38,7 +37,6 @@
     onOpenRunTab: (runId: string) => void;
     onCloseRunTab: (runId: string) => void;
     onToggleRunDetailCards: () => void;
-    onRefresh: () => void;
   } = $props();
 
   const browseTab = [
@@ -102,18 +100,6 @@
   {/snippet}
 
   {#snippet toolbar()}
-    <Button
-      variant="ghost"
-      size="icon"
-      class="text-muted-foreground hover:text-foreground"
-      id="graph-runs-toolbar-refresh"
-      type="button"
-      aria-label="Refresh ledger list"
-      title="Refresh ledger list"
-      onclick={onRefresh}
-    >
-      <RefreshCw size={17} strokeWidth={2} aria-hidden="true" />
-    </Button>
     {#if isRunDetailPane(activePane)}
       <Button
         variant="ghost"

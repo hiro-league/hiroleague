@@ -365,10 +365,11 @@ class FakeBridge:
         self.sent: list[dict[str, Any]] = []
         self.error = error
 
-    async def send_for_extension(self, to: str, **kwargs: Any) -> None:
+    async def send_for_extension(self, to: str, **kwargs: Any) -> str:
         if self.error is not None:
             raise self.error
         self.sent.append({"to": to, **kwargs})
+        return "SENT-ID"
 
 
 def test_plugin_call_send_decodes_and_answers(plugin_module):
@@ -431,3 +432,11 @@ def test_the_library_log_level_reaches_neonize_and_whatsmeow(wa_client) -> None:
     # The admin draws the setting from the schema, with its three choices
     prop = WhatsAppChannelConfig.model_json_schema()["properties"]["whatsmeow_log_level"]
     assert prop["enum"] == ["", "INFO", "DEBUG"] and prop["default"] == ""
+
+
+def test_the_default_character_names_its_feature_and_keeps_its_place() -> None:
+    from hiro_channel_whatsapp.config import WhatsAppChannelConfig
+
+    # The admin's form leaves it out while the core's ledger hides characters; a value saved before stays valid
+    assert WhatsAppChannelConfig.model_json_schema()["properties"]["default_character_id"]["feature"] == "characters"
+    assert WhatsAppChannelConfig(default_character_id="hiro").default_character_id == "hiro"

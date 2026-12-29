@@ -1,8 +1,10 @@
 import { GRAPH_ENGINE_MANIFEST } from '$lib/features/preferences/sections/graph-engine/graph-engine-manifest';
 import { AGENT_MANIFEST } from '$lib/features/preferences/sections/agent-manifest';
 import { KNOWLEDGE_MANIFEST } from '$lib/features/preferences/sections/knowledge/knowledge-manifest';
+import { HIRO_MANIFEST } from '$lib/features/preferences/hiro/hiro-manifest';
 import { MODELS_MANIFEST } from '$lib/features/preferences/sections/models-manifest';
-import { REMINDERS_MANIFEST } from '$lib/features/preferences/sections/reminders/reminders-manifest';
+import { FEATURES_MANIFEST } from '$lib/features/preferences/sections/features/features-manifest';
+import { SKILLS_TOOLS_MANIFEST } from '$lib/features/preferences/sections/skills-tools/skills-tools-manifest';
 import {
   manifestCardSections,
   manifestFieldPaths,
@@ -13,7 +15,7 @@ import { isFeatureActive, type FeatureId } from '$lib/shell/features';
 import { navItems } from '$lib/shell/nav';
 
 /** Page-level preference tabs (`?tab=` on `/preferences`). */
-export type PreferenceTabId = 'models' | 'knowledge' | 'graph-engine' | 'agent' | 'reminders';
+export type PreferenceTabId = 'models' | 'hiro' | 'knowledge' | 'graph-engine' | 'agent' | 'skills-tools' | 'features';
 
 export const DEFAULT_PREFERENCE_TAB: PreferenceTabId = 'models';
 
@@ -58,6 +60,9 @@ const TAB_CONTENT: Record<PreferenceTabId, Omit<PrefTabDescriptor, 'id' | 'label
     // Media settings were merged into the General tab; keep the legacy anchor working.
     legacyAliases: ['preferences-media']
   },
+  // Its chat and voice profiles and its face are preferences; its photo, name and texts are its character's, saved by the
+  // characters' routes (hiro/HiroTab.svelte draws both)
+  hiro: { manifest: HIRO_MANIFEST },
   agent: {
     manifest: AGENT_MANIFEST,
     intro: { sectionKey: 'chat' },
@@ -79,7 +84,9 @@ const TAB_CONTENT: Record<PreferenceTabId, Omit<PrefTabDescriptor, 'id' | 'label
     intro: { sectionKey: 'knowledge' },
     headerAction: 'knowledgeBrowse'
   },
-  reminders: { manifest: REMINDERS_MANIFEST }
+  'skills-tools': { manifest: SKILLS_TOOLS_MANIFEST },
+  // The Reminders and limits tab was merged into the Features tab; keep the legacy anchor working.
+  features: { manifest: FEATURES_MANIFEST, legacyAliases: ['preferences-reminders'] }
 };
 
 // Registry order (the menu's list) drives the tab strip order AND the page's field/section render order.
@@ -130,36 +137,34 @@ export function isPreferenceTabActive(tabId: PreferenceTabId): boolean {
 // a newly added setting that no rule covers fails CI rather than silently dropping out of search.
 const PREFERENCE_TAB_PATH_RULES: { prefix: string; tab: PreferenceTabId }[] = [
   { prefix: 'llm', tab: 'models' },
+  // Who Hiro is, on the Hiro tab: the profile it chats with and the voice it speaks with
+  { prefix: 'llm.chat_profile', tab: 'hiro' },
+  { prefix: 'voice.hiro_profile', tab: 'hiro' },
+  { prefix: 'voice.replies_with', tab: 'hiro' },
+  { prefix: 'voice.emoji', tab: 'hiro' },
   { prefix: 'media', tab: 'models' },
   // A part that fails restarts: the General tab's Channels card.
   { prefix: 'channels', tab: 'models' },
-  // Phase 7b: the spoken-clip cache size (General → Spoken clips) and Hiro's own voice (General →
-  // Default models); voice.profiles / voice.uses are the Catalog's.
+  // Phase 7b: the spoken-clip cache size (General → Logs); voice.profiles / voice.uses are the Catalog's.
   { prefix: 'voice.clip_cache_mb', tab: 'models' },
-  { prefix: 'voice.hiro_profile', tab: 'models' },
   { prefix: 'memory', tab: 'agent' },
   // The chat retrieval-agent config is memory-engine-specific (not general chat), so it renders on
   // the shared Memory (graph-engine) tab, not the Agent tab — a longer-prefix override of `memory`.
   { prefix: 'memory.retrieval', tab: 'graph-engine' },
   { prefix: 'chat', tab: 'agent' },
-  // Hiro Row 1 - Mind A: the reminders and the gate's limits on the Reminders and limits tab; the reminder
-  // agent's AI profile and prompt on the Agent tab's Reminders card, beside Hiro's other jobs
-  { prefix: 'reminders', tab: 'reminders' },
-  // The owner's switches for whole features (reminders first) open the General tab
-  { prefix: 'features', tab: 'models' },
+  // What Hiro can do: its skills' and tools' switches
+  { prefix: 'chat.skills_off', tab: 'skills-tools' },
+  { prefix: 'chat.tools_enabled', tab: 'skills-tools' },
+  { prefix: 'chat.tools_off', tab: 'skills-tools' },
+  // The features the owner switches as a whole, each with all its settings, and the gate's limits on what they send
+  { prefix: 'features', tab: 'features' },
+  { prefix: 'reminders', tab: 'features' },
+  { prefix: 'initiation', tab: 'features' },
+  { prefix: 'limits', tab: 'features' },
   // Ground B, phase 4: whether the family's words stay in the logs, and the logs folder's size (General → Logs)
   { prefix: 'logs', tab: 'models' },
-  // Hiro Row 1 - Body: how Hiro's feeling is picked, on the General tab's Hiro's face card
-  { prefix: 'feelings', tab: 'models' },
-  { prefix: 'reminders.agent_profile', tab: 'agent' },
-  { prefix: 'reminders.agent_prompt', tab: 'agent' },
-  { prefix: 'reminders.note_prompt', tab: 'agent' },
-  { prefix: 'reminders.look_prompt', tab: 'agent' },
-  { prefix: 'limits', tab: 'reminders' },
-  // Hiro Row 1 - Mind B: how often Hiro wakes, beside the limits; the initiation turn's profile and prompt on Agent
-  { prefix: 'initiation', tab: 'reminders' },
-  { prefix: 'initiation.profile', tab: 'agent' },
-  { prefix: 'initiation.prompt', tab: 'agent' },
+  // Hiro Row 1 - Body: how Hiro's feeling is picked, on the Hiro tab's Hiro's face card
+  { prefix: 'feelings', tab: 'hiro' },
   { prefix: 'knowledge', tab: 'knowledge' },
   // Graph master switch is surfaced on the Knowledge tab, not the shared graph-engine tab.
   { prefix: 'graph.backend', tab: 'knowledge' },

@@ -225,6 +225,8 @@ export function fieldLabel(field: keyof GraphLedgerRow): string {
     input_tokens: 'In tok',
     output_tokens: 'Out tok',
     cached_input_tokens: 'Cached in',
+    cache_write_5m_tokens: 'Kept 5 min',
+    cache_write_1h_tokens: 'Kept 1 hour',
     reasoning_tokens: 'Reasoning',
     tts_chars: 'TTS chars',
     tts_text_tokens: 'TTS text tok',
@@ -320,6 +322,8 @@ export function formatLedgerField(field: keyof GraphLedgerRow, row: GraphLedgerR
     field === 'input_tokens' ||
     field === 'output_tokens' ||
     field === 'cached_input_tokens' ||
+    field === 'cache_write_5m_tokens' ||
+    field === 'cache_write_1h_tokens' ||
     field === 'reasoning_tokens' ||
     field === 'tts_text_tokens' ||
     field === 'tts_audio_tokens' ||

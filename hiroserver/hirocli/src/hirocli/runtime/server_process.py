@@ -72,7 +72,7 @@ from hirocli.domain.control_token import new_token, remove_token
 from hirocli.domain.workspace import service_group_reads
 from hirocli.domain.crypto import load_or_create_master_key
 from hirocli.domain.workspace_layout import drop_old_copies
-from hirocli.domain.character import seed_default_characters
+from hirocli.domain.character import renew_shipped_hiro_photo, seed_default_characters
 from hirocli.domain.data_store import data_db_path, ensure_data_db
 from hirocli.domain.db import db_path, ensure_db, kept_open
 from hirocli.domain.events import DomainEventType, get_domain_event_bus
@@ -80,6 +80,7 @@ from hirocli.domain.features import feature_active
 from hirocli.runtime import first_imports
 from hirocli.services import log_store
 from hirocli.runtime.communication_manager import CommunicationManager
+from hirocli.runtime.emojis import EmojisIn
 from hirocli.runtime.event_handler import EventHandler
 from hirocli.runtime.extension_manager import ExtensionManager
 from hirocli.runtime.http_server import app as http_app, run_http_server
@@ -176,6 +177,8 @@ def _wire_runtime(
         event_handler=event_handler,
         request_handler=request_handler,
     )
+    # A person's emoji from a channel, and the ids a channel gave Hiro's messages
+    EmojisIn(ctx, comm_manager.enqueue_outbound).register(event_handler, extension_manager)
     resource_change_broadcaster = ResourceChangeBroadcaster(
         ctx.workspace_path,
         comm_manager.enqueue_outbound,
@@ -512,6 +515,10 @@ async def _main(
              process_age_s=round(time.time() - psutil.Process().create_time(), 1))
     # Before anything reads a provider key: they come from the environment when the keyring is off (a service).
     _load_service_secrets()
+    # The AI calls' traces, to the owner's LangSmith when they turned it on; its key is among the secrets just loaded
+    from hirocli.runtime.ai_traces import AiTraces
+
+    await AiTraces(ctx).start()
     log.info(
         f"✅ Loaded workspace '{workspace_name}' config",
         http_port=ctx.config.http_port,
@@ -528,6 +535,7 @@ async def _main(
     ensure_db(workspace_path)
     # Characters must exist before data.db seeds the default channel (FK by id string).
     seed_default_characters(workspace_path)
+    renew_shipped_hiro_photo(workspace_path)
     ensure_data_db(workspace_path)
     # One connection to each stays open until the stop, so no call's close is the last one (db.kept_open)
     databases = ExitStack()
@@ -639,6 +647,8 @@ async def _main(
         _after_stuck_end(ctx, part_notices)
     ctx.part_health.on_turn(part_notices.tell)
     ctx.channel_links.on_turn(part_notices.tell_link)
+    # An AI profile close to its daily limit (Hiro's chat): the owner is told before the limit is used
+    get_domain_event_bus().subscribe(DomainEventType.AI_LIMIT_CLOSE, part_notices.limit_close)
     scheduler = Scheduler(workspace_path, stop_event, started=_PROCESS_STARTED, running_work=ctx.running_work)
     # A job of a part that asked for it, with no tries left, is told to the owner the same way (Ground B, phase 10)
     scheduler.on_gave_up(part_notices.job_gave_up)
@@ -646,7 +656,7 @@ async def _main(
     # Never given up: a reminder or a look that keeps failing is still tried, and the owner is told once
     scheduler.register(KEEPER, reminder_keeper.run_job, label="Reminders", ending=NEVER, tell_owner=True,
                        describe=mind_events.reminder_job_details(workspace_path))
-    # Reminders switched back on by the owner plan their wake-ups again (Settings → General → Features)
+    # Reminders switched back on by the owner plan their wake-ups again (Settings → Features)
     ctx.preference_reactor.on_change("features", reminder_keeper.features_changed, key="reminders-switch")
     # The gate's review of what it holds, at the end of each wait, and at once when the limits change
     scheduler.register(held_events.GATE, comm_manager.hub.run_review, label="Hiro's limits", ending=NEVER,
@@ -679,7 +689,7 @@ async def _main(
     ctx.preference_reactor.on_change("initiation.wake_every_min", initiation.changed, key="initiation-frequency")
     # The owner switched a person on or off for Hiro's first messages, or the family list changed
     get_domain_event_bus().subscribe(DomainEventType.PEOPLE_CHANGED, initiation.people_changed)
-    # A skill the owner switches off (Settings → Agent) while Hiro uses it stops at once, one switched off while the core
+    # A skill the owner switches off (Settings → Skills and tools) while Hiro uses it stops at once, one switched off while the core
     # was down too
     from hirocli.services.skills import uses as skill_uses_now
 

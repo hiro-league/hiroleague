@@ -3,10 +3,11 @@
 Voice profiles themselves are created, changed and deleted through the preferences API
 (``voice.profiles``, like ``ai.profiles``); these tools read them, and work with voices:
 
-- ``voice_profiles_list`` — the profiles, each with whether its voice still exists at Google;
-- ``voice_catalog`` — Gemini's speech models and sound tags, the length limit, which keys are set;
-- ``voice_voices`` — Gemini's voices (studio, library, ours), filtered, with the languages and their counts;
+- ``voice_profiles_list`` — the profiles, each with whether its provider still has its voice;
+- ``voice_catalog`` — the speech models, each provider's prompt, the sound tags, the length limit, which keys are set;
+- ``voice_voices`` — a provider's voices (studio, library, ours), filtered, with the languages and their counts;
 - ``voice_design`` / ``voice_add`` / ``voice_delete`` — our own Gemini voices;
+- ``voice_clip_add`` / ``voice_clip_delete`` — the clips a home server copies (``services/voice/saved_voices.py``);
 - ``voice_try`` — Try it: speak a text with a saved profile or a draft (kept a while for the page);
 - ``voice_uses_list`` / ``voice_uses_set`` — the voice uses extensions declare and their picks;
 - ``voice_clip_cache`` — what the spoken-clip cache holds and saved;
@@ -18,6 +19,7 @@ Paid speech (Try it, designing, samples) is counted in AI usage under ``hiro``.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import time
 from collections import Counter
@@ -90,6 +92,7 @@ class VoiceCatalogResult:
     tag_groups: dict[str, list[str]] = field(default_factory=dict)
     max_chars: int = 0
     design_languages: list[str] = field(default_factory=list)
+    providers: dict[str, dict[str, str]] = field(default_factory=dict)  # id → its name, the prompt a profile starts with
 
 
 @dataclass
@@ -152,23 +155,20 @@ class VoiceProfilesListTool(Tool):
         return asyncio.run(self.execute_async(workspace=workspace))
 
     async def execute_async(self, workspace: str | None = None) -> VoiceProfilesResult:
-        from ..services.voice import VoiceError, gemini_speech, line
+        from ..services.voice import line
 
         _wid, path = _workspace(workspace)
         prefs = await asyncio.to_thread(_prefs, path)
-        known: set[str] | None = None
-        if any(p.provider == "google" for p in prefs.voice.profiles.values()):
-            try:
-                known = {v["id"].lower() for v in await gemini_speech.voices(_gemini_key(path))}
-            except VoiceError as exc:  # the list shows without the check
-                log.warning("⚠️ Voice profiles — Gemini's voices unreadable; not checked", error=exc.message)
+        speakers = sorted({p.provider for p in prefs.voice.profiles.values()})
+        known = dict(zip(speakers, await asyncio.gather(*(_voice_ids(path, pid) for pid in speakers)), strict=True))
         used_by: dict[str, list[str]] = {}
         for key, pid in prefs.voice.uses.items():
             if pid:
                 used_by.setdefault(pid, []).append(key)
         rows = []
         for pid, p in prefs.voice.profiles.items():
-            voice_ok = None if p.provider != "google" or known is None else p.voice.lower() in known
+            there = known[p.provider]
+            voice_ok = None if there is None else p.voice.lower() in there
             rows.append(
                 {"id": pid, **p.model_dump(), "provider": p.provider, "line": line(p), "voice_ok": voice_ok,
                  "used_by": used_by.get(pid, [])}
@@ -176,24 +176,38 @@ class VoiceProfilesListTool(Tool):
         return VoiceProfilesResult(profiles=rows)
 
 
+async def _voice_ids(path: Path, provider: str) -> set[str] | None:
+    """The ids of the voices ``provider`` has, in small letters; None when it can't say."""
+    from ..services.voice import VoiceError
+    from ..services.voice.engine import reach
+    from ..services.voice.providers import PROVIDERS, name_of
+
+    try:
+        return {v["id"].lower() for v in await PROVIDERS[provider].voices(reach(path, provider), False)}
+    except VoiceError as exc:  # the list shows without the check
+        log.warning(f"⚠️ Voice profiles — {name_of(provider)}'s voices unreadable; not checked", error=exc.message)
+        return None
+
+
 class VoiceCatalogTool(Tool):
     surfaces = frozenset({"http"})
     name = "voice_catalog"
-    description = "What a voice profile can use: Gemini's speech models (with whether its key is set), sound tags"
+    description = "What a voice profile can use: the speech models (with whether their key is set), sound tags"
     params = {"workspace": ToolParam(str, "Workspace name (default: registry default)", required=False)}
 
     def execute(self, workspace: str | None = None) -> VoiceCatalogResult:
         from ..domain.credential_store import CredentialStore
         from ..domain.model_catalog import get_model_catalog
-        from ..domain.preferences import VOICE_PROVIDERS
+        from ..domain.preferences import VOICE_PROMPTS
         from ..services.voice.kit import COMMON_TAGS, MAX_CHARS, TAG_GROUPS
+        from ..services.voice.providers import name_of
 
         wid, path = _workspace(workspace)
         store = CredentialStore(path, wid)
         models = []
         for m in get_model_catalog().list_models(model_kind="tts"):
             provider = m.id.partition(":")[0]
-            if provider in VOICE_PROVIDERS:
+            if provider in VOICE_PROMPTS:
                 models.append(
                     {"id": m.id, "provider": provider, "name": m.display_name or m.id, "key_set": store.is_configured(provider)}
                 )
@@ -203,20 +217,24 @@ class VoiceCatalogTool(Tool):
             tag_groups={k: list(v) for k, v in TAG_GROUPS.items()},
             max_chars=MAX_CHARS,
             design_languages=list(DESIGN_LANGUAGES),
+            providers={pid: {"name": name_of(pid), "prompt": prompt} for pid, prompt in VOICE_PROMPTS.items()},
         )
 
 
 class VoiceVoicesTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "voice_voices"
-    description = "Gemini's voices: studio, library (about 2,000) or our own designed ones, filtered by language, gender and words"
+    description = (
+        "A provider's voices: its own (studio), its library's or ours, filtered by language, gender and words"
+    )
     params = {
+        "provider": ToolParam(str, "google, elevenlabs or audio_cpp (default: google)", required=False),
         "source": ToolParam(str, "studio, library or mine (default: all)", required=False),
         "language": ToolParam(str, "A language code, e.g. ar-EG (library)", required=False),
         "gender": ToolParam(str, "female or male", required=False),
         "q": ToolParam(str, "Words to look for (name, accent, persona, description, language)", required=False),
         "limit": ToolParam(int, "How many to return (default 60)", required=False),
-        "refresh": ToolParam(bool, "Read the list from Google again", required=False),
+        "refresh": ToolParam(bool, "Read the list from the provider again", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
     }
 
@@ -225,6 +243,7 @@ class VoiceVoicesTool(Tool):
 
     async def execute_async(
         self,
+        provider: str | None = None,
         source: str | None = None,
         language: str | None = None,
         gender: str | None = None,
@@ -233,10 +252,15 @@ class VoiceVoicesTool(Tool):
         refresh: bool = False,
         workspace: str | None = None,
     ) -> VoiceVoicesResult:
-        from ..services.voice import gemini_speech
+        from ..services.voice import VoiceError
+        from ..services.voice.engine import reach
+        from ..services.voice.providers import PROVIDERS
 
         _wid, path = _workspace(workspace)
-        everything = await gemini_speech.voices(_gemini_key(path), refresh=bool(refresh))
+        pid = provider or "google"
+        if pid not in PROVIDERS:
+            raise VoiceError(f"The core doesn't speak with {pid!r}: {', '.join(PROVIDERS)}.", 404)
+        everything = await PROVIDERS[pid].voices(reach(path, pid), bool(refresh))
         pool = [v for v in everything if not source or v["source"] == source]
         langs = Counter(v["language"] for v in pool if v.get("language"))
         found = [v for v in pool if _matches(v, language, gender, q)]
@@ -354,13 +378,59 @@ class VoiceDeleteTool(Tool):
         vid = (voice_id or "").strip()
         if not vid.startswith("voice_"):
             raise VoiceError("Only our own designed voices (voice_…) can be deleted.", 400)
-        prefs = await asyncio.to_thread(_prefs, path)
-        using = [p.label for p in prefs.voice.profiles.values() if p.voice == vid]
-        if using:
-            raise VoiceError(f"Used by {', '.join(using)}: pick another voice there first.", 409)
+        await asyncio.to_thread(_refuse_used, path, vid)
         await gemini_speech.delete(_gemini_key(path), vid)
         log.info("✅ Voice deleted at Google", voice_id=vid)
         return VoiceDoneResult(voice_id=vid)
+
+
+class VoiceClipAddTool(Tool):
+    surfaces = frozenset({"http"})
+    name = "voice_clip_add"
+    description = "Keep a clip of someone speaking (3 to 30 s) as a voice for the home's own speech server to copy"
+    params = {
+        "name": ToolParam(str, "The voice's name"),
+        "clip_b64": ToolParam(str, "The sound file (WAV, MP3...), base64"),
+        "words": ToolParam(str, "The words the clip says, as they are said", required=False),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, name: str, clip_b64: str, words: str = "", workspace: str | None = None) -> VoiceDoneResult:
+        from ..services.voice import VoiceError, saved_voices
+
+        _wid, path = _workspace(workspace)
+        try:
+            clip = base64.b64decode(clip_b64, validate=True)
+        except ValueError as exc:
+            raise VoiceError("The clip didn't arrive whole: choose it again.", 400) from exc
+        return VoiceDoneResult(voice_id=saved_voices.add(path, name, words or "", clip).id)
+
+
+class VoiceClipDeleteTool(Tool):
+    surfaces = frozenset({"cli", "http"})
+    name = "voice_clip_delete"
+    description = "Delete a saved voice clip (refused while a voice profile uses it). Can't be undone"
+    params = {
+        "voice_id": ToolParam(str, "The voice id, clip-…"),
+        "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),
+    }
+
+    def execute(self, voice_id: str, workspace: str | None = None) -> VoiceDoneResult:
+        from ..services.voice import saved_voices
+
+        _wid, path = _workspace(workspace)
+        vid = (voice_id or "").strip()
+        _refuse_used(path, vid)
+        saved_voices.delete(path, vid)
+        return VoiceDoneResult(voice_id=vid)
+
+
+def _refuse_used(path: Path, voice_id: str) -> None:
+    from ..services.voice import VoiceError
+
+    using = [p.label for p in _prefs(path).voice.profiles.values() if p.voice == voice_id]
+    if using:
+        raise VoiceError(f"Used by {', '.join(using)}: pick another voice there first.", 409)
 
 
 class VoiceTryTool(Tool):
@@ -368,7 +438,7 @@ class VoiceTryTool(Tool):
     name = "voice_try"
     description = "Try a voice profile: speak a text with a saved profile or a draft (kept a while to play, download or send)"
     params = {
-        "text": ToolParam(str, "What to say (Gemini's sound tags like <sigh> are spoken)"),
+        "text": ToolParam(str, "What to say (sound tags like <sigh> are made as sounds)"),
         "profile_id": ToolParam(str, "A saved voice profile id (or give draft)", required=False),
         "draft": ToolParam(str, "A profile not saved yet, as JSON (voice profile fields)", required=False),
         "workspace": ToolParam(str, "Workspace name (default: registry default)", required=False),

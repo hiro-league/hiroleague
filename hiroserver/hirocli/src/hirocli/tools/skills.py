@@ -48,6 +48,7 @@ class SkillReadTool(Tool):
     # Whoever may talk to Hiro: a skill is how Hiro talks, and holds nothing of a person's
     right = ToolRight("assistant", "talk")
     available_to_hiro = "always"
+    built_in = True
     surfaces = frozenset({"http"})
     shown_as = "Read a skill"
     shown_help = "Hiro reads one of its skills in full when it picks it."
@@ -97,6 +98,7 @@ class SkillLeaveTool(Tool):
     name = LEAVE_TOOL_NAME
     right = ToolRight("assistant", "talk")
     available_to_hiro = "always"
+    built_in = True
     surfaces = frozenset({"http"})
     shown_as = "Leave a skill"
     shown_help = "Hiro leaves a skill it no longer follows, and notes where it stopped."

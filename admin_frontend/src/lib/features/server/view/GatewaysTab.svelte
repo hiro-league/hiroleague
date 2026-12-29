@@ -2,7 +2,6 @@
   import ResourceView from '$kit/ui/resource-view.svelte';
   import Panel from '$kit/ui/panel.svelte';
   import { onMount } from 'svelte';
-  import { RefreshCw } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
   import { liveStatus } from '$lib/live/status.svelte';
   import TableShell from '$kit/ui/table-shell.svelte';
@@ -36,15 +35,6 @@
 
 <Panel title="Gateways" description={`${gateway.rows.length} configured / ${gateway.runningCount} running`}>
   {#snippet actions()}
-    <Button
-      class="size-9 px-0"
-      variant="outline"
-      onclick={() => gateway.load()}
-      aria-label="Refresh gateways"
-      title="Refresh gateways"
-    >
-      <RefreshCw size={15} />
-    </Button>
     <Button onclick={gateway.openCreate}>Create gateway</Button>
   {/snippet}
   <ResourceView

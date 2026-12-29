@@ -61,14 +61,15 @@ _CHOSEN_WORDS = {CHOSEN_BY_PERSON: "The person", CHOSEN_BY_HIRO: "Hiro", CHOSEN_
 CONVERSATION_TURN = "conversation turn"
 DELIVERY = "delivery"
 
-# What became of an event: a route that answers nothing (a conversation turn runs on its own) is "routed"
-ROUTED, SENT, FAILED, HELD, DROPPED = "routed", "sent", "failed", "held", "dropped"
+# What became of an event: a route that answers nothing (a conversation turn runs on its own) is "routed"; "not sent" is
+# a notice of the house with no WhatsApp to go to now, which the pages still show
+ROUTED, SENT, NOT_SENT, FAILED, HELD, DROPPED = "routed", "sent", "not sent", "failed", "held", "dropped"
 
 # A held event that passes at a review but whose send fails is tried again at later reviews, this many times in all
 MOST_TRIES = 5
 
 # How a route's answer reads on the Events page, when the route said nothing more itself
-_ENDED = {SENT: "Sent", FAILED: "Not sent: the message failed"}
+_ENDED = {SENT: "Sent", NOT_SENT: "Not sent", FAILED: "Not sent: the message failed"}
 _ANSWER_WORDS = {"pass": "Pass", "wait": "Wait", "drop": "Drop"}
 
 
@@ -151,7 +152,7 @@ REMINDER_CHECK_IN = EventKind("reminder_check_in", "a reminder check-in", DELIVE
                               shown="Reminder check-in", says="check_in")
 
 # A part's state (Ground B, phase 6): a part of the core went down, or is back. The house's notice to the owner, in
-# plain words: it passes the gate, never counts as something Hiro started, and its WhatsApp copy waits for quiet hours
+# plain words: it passes the gate, never counts as something Hiro started, and it goes on WhatsApp only, after quiet hours
 PART_STATE = EventKind("part_state", "a part's state", DELIVERY, CHOSEN_BY_HOUSE, wording=False, shown="A part's state",
                        says="part_state")
 
@@ -172,7 +173,7 @@ Unwanted = Callable[[Event], "str | None"]
 
 @dataclass(frozen=True)
 class Outcome:
-    """What became of an event the hub received: ``what`` is one of routed, sent, failed, held, dropped; ``words``
+    """What became of an event the hub received: ``what`` is one of routed, sent, not sent, failed, held, dropped; ``words``
     why, for a record and the logs (the gate rule's words, or the route's)."""
 
     what: str

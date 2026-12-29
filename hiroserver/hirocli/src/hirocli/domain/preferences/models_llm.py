@@ -2,13 +2,34 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
 
 from .defaults import (
-    DAILY_LIMIT_DEFAULT,
     DEFAULT_IMAGE_PLAYGROUND_PROFILE_ID,
     pref_field,
 )
+
+
+class VoiceHintsPreferences(BaseModel):
+    """What Hiro tells the voice message model to expect (``services/stt/hints.py``), whichever model listens; the
+    languages are the transcription profile's (``models_listen.py``). Read at each voice message, so a save counts from
+    the next one."""
+
+    # The names Hiro knows are sent unless they are here, so a new person's name is sent without a change
+    names_off: list[str] = pref_field(
+        write_whole=True, default_factory=list, title="Names Hiro knows",
+        description="Hiro's name, the people's and the apps'. A name taken out is not sent.",
+    )
+    words: list[Annotated[str, StringConstraints(max_length=80)]] = pref_field(
+        write_whole=True, default_factory=list, max_length=300, title="Your words",
+        description="Words that come up in voice messages: places, brands, nicknames.",
+    )
+    free_text: str = pref_field(
+        default="", max_length=1000, title="Free text",
+        description="Anything else that helps the model hear you well.",
+    )
 
 
 class LLMPreferences(BaseModel):
@@ -25,7 +46,7 @@ class LLMPreferences(BaseModel):
         ai_profile_ref=True,
         default=None,
         title="Hiro's chat",
-        description="The AI profile Hiro chats with. A character's own AI profiles come first.",
+        description="The AI profile Hiro chats with.",
     )
     # The default profile, whole (``jobs.JOB_PRESETS`` "background"): no job borrows chat's profile, whose settings
     # are higher than most background jobs need.
@@ -41,15 +62,13 @@ class LLMPreferences(BaseModel):
         title="Reading pictures",
         description="The AI profile that describes pictures sent to Hiro. Empty = pictures aren't read.",
     )
-    default_stt: str | None = pref_field(
-        model_kind="stt", default=None, title="Default speech-to-text model"
+    listen_profile: str | None = pref_field(
+        listen_profile_ref=True,
+        default=None,
+        title="Transcription profile",
+        description="Turns the voice messages you send Hiro into text. Empty = voice messages aren't heard.",
     )
-    # Ground B, phase 5: what listening to voice messages may spend a day; past it, voice messages aren't heard until
-    # midnight (the AI gate). Every profile's daily limit, for the one speech-to-text model.
-    stt_max_cost_day: float = pref_field(
-        default=DAILY_LIMIT_DEFAULT, gt=0, step=0.25, title="Speech to text: daily limit (USD)",
-        description="What listening to voice messages may spend a day; past it they aren't heard until midnight.",
-    )
+    voice_hints: VoiceHintsPreferences = Field(default_factory=VoiceHintsPreferences)
     # Warm-keepalive window (seconds) for outbound HTTPS connections to model providers (OpenAI +
     # DeepSeek, chat + embeddings). Human-paced chat turns are usually >5s apart — the SDK default —
     # so the first provider call each turn re-does a TLS handshake (~1s+); a larger window keeps the

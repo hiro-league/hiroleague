@@ -6,7 +6,8 @@ import type { PromptProfile } from '$lib/api/preferences';
  * which round-trips to the backend as one writeWhole path.
  */
 export type PromptDialogModel =
-  | { kind: 'single'; initialValue: string; defaultText: string }
+  /** Without `defaultText` there is no built-in text to restore; `mayBeEmpty`: an empty text can be saved. */
+  | { kind: 'single'; initialValue: string; defaultText?: string; mayBeEmpty?: boolean }
   | {
       kind: 'library';
       initialDict: Record<string, PromptProfile>;

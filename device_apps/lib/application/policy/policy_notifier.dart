@@ -10,7 +10,6 @@ import '../../platform/storage/secure_storage_service.dart';
 part 'policy_notifier.g.dart';
 
 const _policyStorageKey = 'policy.snapshot.v1';
-const _voiceReplyPrefsStorageKey = 'policy.voice_reply_prefs.v1';
 
 @Riverpod(keepAlive: true)
 class PolicyNotifier extends _$PolicyNotifier {
@@ -69,44 +68,4 @@ String? channelCharacterName(Ref ref, String channelId) {
     if (channel.id == channelId) return channel.characterName;
   }
   return null;
-}
-
-@Riverpod(keepAlive: true)
-class VoiceReplyPreferenceNotifier extends _$VoiceReplyPreferenceNotifier {
-  @override
-  Map<String, bool> build() {
-    unawaited(_load());
-    return const {};
-  }
-
-  Future<void> _load() async {
-    final storage = ref.read(secureStorageServiceProvider);
-    final raw = await storage.read(_voiceReplyPrefsStorageKey);
-    if (raw == null || raw.isEmpty) return;
-    try {
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      state = decoded.map((key, value) => MapEntry(key, value == true));
-    } catch (_) {
-      state = const {};
-    }
-  }
-
-  Future<void> setVoiceReplyEnabled(String channelId, bool enabled) async {
-    state = {...state, channelId: enabled};
-    await ref
-        .read(secureStorageServiceProvider)
-        .write(_voiceReplyPrefsStorageKey, jsonEncode(state));
-  }
-
-  Future<void> clear() async {
-    state = const {};
-    await ref
-        .read(secureStorageServiceProvider)
-        .delete(_voiceReplyPrefsStorageKey);
-  }
-}
-
-@riverpod
-bool channelVoiceReplyEnabled(Ref ref, String channelId) {
-  return ref.watch(voiceReplyPreferenceProvider)[channelId] ?? false;
 }

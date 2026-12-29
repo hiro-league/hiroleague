@@ -8,7 +8,7 @@ from hirocli.runtime.resource_registry import ResourceRegistry, ResourceSpec
 def test_preferences_saved_maps_to_channels_policy_and_the_apps_profiles() -> None:
     reg = ResourceRegistry()
     names = reg.resources_for_signal("preferences_saved")
-    assert set(names) == {"channels", "policy", "ai.profiles", "voice.profiles"}
+    assert set(names) == {"channels", "policy", "problems", "ai.profiles", "voice.profiles"}
 
 
 def test_the_apps_copies_are_read_by_the_apps_the_rest_by_the_phones() -> None:
@@ -36,6 +36,12 @@ def test_channel_changed_maps_to_channels_only() -> None:
     reg = ResourceRegistry()
     names = reg.resources_for_signal("channel_changed")
     assert names == ["channels"]
+
+
+def test_what_is_wrong_with_hiro_is_read_again_by_the_phones() -> None:
+    reg = ResourceRegistry()
+    assert reg.resources_for_signal("problems_changed") == reg.resources_for_signal("ai_limit_close") == ["problems"]
+    assert reg.read_by("problems") == "devices"
 
 
 def test_unknown_signal_returns_empty() -> None:

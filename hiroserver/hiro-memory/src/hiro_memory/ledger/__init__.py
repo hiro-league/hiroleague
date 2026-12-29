@@ -19,7 +19,7 @@ from .schema import (
     graph_logged_spec,
 )
 from .sink import LEDGER_NAME, LedgerSink, ledger_files, ledger_folder, read_ledger_rows
-from .wrapper import wrap_graph_callable, wrap_graph_node
+from .wrapper import starts_only, wrap_graph_callable, wrap_graph_node
 
 __all__ = [
     "GRAPH_LEDGER_COLUMNS",
@@ -40,6 +40,7 @@ __all__ = [
     "observe",
     "read_ledger_rows",
     "record_child",
+    "starts_only",
     "substep_scope",
     "wrap_graph_callable",
     "wrap_graph_node",

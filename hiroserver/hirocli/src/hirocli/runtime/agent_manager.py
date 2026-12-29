@@ -44,6 +44,7 @@ from hiro_commons.timestamps import utc_now
 
 from ..domain.events import DomainEvent, DomainEventType, get_domain_event_bus
 from .agent_graph import (
+    GRAPH_EMOJI_ONLY,
     GRAPH_ERROR,
     GRAPH_REPLY_COMPLETED,
     GRAPH_RUN_COMPLETED,
@@ -53,12 +54,14 @@ from .agent_graph import (
     ChatGraphConfig,
 )
 from hiro_memory.ledger import RunAccumulator
+from .reply_way import reply_goes
 from .chat_writer import PERSON_ID_METADATA_KEY, PERSON_NAME_METADATA_KEY, PERSON_OWNER_METADATA_KEY
 from .running_work import CHAT_TURN, CORE
 from ..domain.message_store import FAILED, patch_message_metadata
 from .agent_graph import chat_history, history_repair
+from .agent_graph.felt import FeltReplies
 from ..tools.rights import Acting, ToolRight, acting_for, may_use
-from .agent_graph.after_turn import after_turn
+from .agent_graph.after_turn import after_turn, hand_on
 from .agent_graph.turn_scope import TurnScope
 from .missed_messages import MissedMessages, age_s
 from ..services.ai_ask.usage import JobLimits
@@ -72,7 +75,6 @@ from .comm_log import (
     comm_extras,
     comm_kind,
     comm_peer_label,
-    routing_requests_voice_reply,
     routing_tools_enabled,
     routing_uses_knowledge,
 )
@@ -144,15 +146,15 @@ def _close_run(accumulator: RunAccumulator, run_id: str, run_row: dict[str, str]
 
 async def _close_run_after(pending: list[asyncio.Task[Any]], accumulator: RunAccumulator, run_id: str,
                            run_row: dict[str, str]) -> None:
-    """Close the turn's run record once the work it left (its memory step) has ended, however it ended."""
+    """Close the turn's run record once the work it left (its memory step, its reaction) has ended, however it ended."""
     await asyncio.gather(*pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
     _close_run(accumulator, run_id, run_row)
 
 
 async def _turn_ai_after(pending: list[asyncio.Task[Any]], recorded: asyncio.Task[Any], workspace_path: Path,
                          sending_id: str, accumulator: RunAccumulator) -> None:
-    """The turn's AI totals on its Events step, written again once the work it left (its memory step) has ended: the
-    step is kept when the reply goes out, before that step's calls are counted."""
+    """The turn's AI totals on its Events step, written again once the work it left (its memory step, its reaction)
+    has ended: the step is kept when the reply goes out, before that step's calls are counted."""
     from ..domain import mind_records
 
     await asyncio.gather(recorded, *pending, return_exceptions=True)  # each one's failure is logged by tasks.keep
@@ -230,10 +232,14 @@ def message_of_turn_copy(thread_id: str) -> str:
     return thread_id[len(_TURN_COPY):] if thread_id.startswith(_TURN_COPY) else ""
 
 
+# What Hiro answers a person with: his words, or an emoji alone
+_ANSWERS = frozenset({GRAPH_REPLY_COMPLETED, GRAPH_EMOJI_ONLY})
+
+
 def _reply_is_out(event_name: str, payload: dict[str, Any]) -> bool:
     """Whether this graph event means the person has their reply (or the canned words for an empty one): the turn's
     time limit stops counting there, since the memory step after the reply runs on for minutes."""
-    if event_name == GRAPH_REPLY_COMPLETED:
+    if event_name in _ANSWERS:
         return True
     return event_name == GRAPH_ERROR and payload.get("node") == "memory_out"
 
@@ -286,7 +292,8 @@ def tools_offered(
     registry: "ToolRegistry | None", acting: Acting, tools_enabled: bool, tools_off: Iterable[str] = ()
 ) -> list[str]:
     """The tools a turn offers the model, in the registry's order: Hiro's tools (with tools off for the turn, those available
-    always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's is ignored),
+    always), less the ones the owner switched off (``chat.tools_off``; a name that isn't one of Hiro's, or is built in, is
+    ignored),
     kept to those its person may use."""
     if registry is None:
         return []
@@ -296,7 +303,7 @@ def tools_offered(
     return [
         t.name for t in registry.hiro_tools()
         # a tool of a feature the owner switches as a whole has no switch of its own: the feature's counts (may_use)
-        if (t.name not in off or _follows_a_feature(t, FEATURES))
+        if (t.name not in off or type(t).built_in or _follows_a_feature(t, FEATURES))
         and (tools_enabled or type(t).available_to_hiro == "always")
         and may_use(acting, t)
     ]
@@ -461,13 +468,21 @@ class AgentManager:
                 memory_retrieval_models=MemoryRetrievalModelCache(),
             )
             self._graph = ChatAgentGraph(services)
-            # Hot-reload STT when the workspace default changes. Nodes read ``self._stt`` per call,
+            # Hot-reload STT when Hiro listens with another transcription profile, or that one changes. Nodes read ``self._stt`` per call,
             # so swapping the attribute is enough (compiled graphs are for chat LLM only). Voice
-            # replies (Phase 7b step 5) resolve their voice profile per turn: no reactor needed.
+            # replies (Phase 7b step 5) resolve their voice profile per turn: they only need a home server's memory
+            # freed when they stop using it.
+            for prefix in ("voice", "media.output"):
+                self._ctx.preference_reactor.on_change(prefix, self._free_unused_voices, key=f"agent.voices.{prefix}")
             self._ctx.preference_reactor.on_change(
-                "llm.default_stt",
+                "llm.listen_profile",
                 self._reload_stt_on_change,
                 key="agent.stt",
+            )
+            self._ctx.preference_reactor.on_change(
+                "listen.profiles",
+                self._reload_stt_on_change,
+                key="agent.listen-profiles",
             )
             self._ctx.preference_reactor.on_change(
                 "memory",
@@ -670,7 +685,7 @@ class AgentManager:
             )
             is not None
         )
-        request_voice_reply = routing_requests_voice_reply(msg.routing.metadata)
+        goes = await asyncio.to_thread(reply_goes, self._ctx.workspace_path, msg, prefs)
         # The person this turn acts for: its tools and its knowledge recall are held to their rights
         acting = await asyncio.to_thread(acting_for_turn, self._ctx.workspace_path, msg.routing.metadata, data_user_id)
         # Per-message knowledge toggle (default on); the fan-out edge skips retrieval when off.
@@ -721,7 +736,7 @@ class AgentManager:
             return
 
         log.info(
-            f"{LOG_IN} graph run — {peer} · {comm_kind(msg)} · voice_reply={'yes' if request_voice_reply else 'no'}",
+            f"{LOG_IN} graph run — {peer} · {comm_kind(msg)} · voice_reply={'yes' if goes.voice else 'no'}",
             **comm_extras(
                 msg,
                 thread_id=thread_id,
@@ -740,7 +755,10 @@ class AgentManager:
             "character_id": character_id,
             "data_user_id": data_user_id,
             "model_id": llm_entry.model_id,
-            "request_voice_reply": request_voice_reply,
+            "request_voice_reply": goes.voice,
+            "voice_alone": goes.alone,
+            # The reply's own feeling goes with its voice (the owner's switch turns off a reply's, wherever it shows)
+            "voice_feels": bool(ch.emotions_enabled and prefs.feelings.reply_feeling),
             "voice_input_allowed": voice_input_allowed,
             "knowledge_enabled": knowledge_enabled,
             "tools_enabled": tools_enabled,
@@ -823,9 +841,15 @@ class AgentManager:
             deadline=deadline,
         ).begin()
         accumulator = scope.accumulator
-        # The memory step hands its work here and it runs on after the turn (agent_graph/after_turn.py)
+        # The memory step hands its work here and it runs on after the turn; the reaction runs beside the turn and
+        # hands on what it picked (agent_graph/after_turn.py)
         pending_after: list[asyncio.Task[Any]] = []
         after_token = after_turn.set(pending_after)
+
+        async def reacted(event: str, payload: dict[str, Any]) -> None:
+            await self._comm.graph_subscriber.dispatch(msg, event, {**payload, "inbound_msg_pk": inbound_pk})
+
+        hand_on_token = hand_on.set(reacted)
         t0 = time.perf_counter()
         started_at = utc_now()
         try:
@@ -849,7 +873,7 @@ class AgentManager:
                             if event_name == GRAPH_RUN_COMPLETED:
                                 terminal_status = "completed"
                                 terminal_decision = "completed"
-                                terminal_detail = "text_reply"
+                                terminal_detail = "emoji_alone" if payload.get("emoji") else "text_reply"
                                 terminal_error = ""
                             elif event_name == GRAPH_RUN_FAILED:
                                 terminal_status = "failed"
@@ -860,16 +884,17 @@ class AgentManager:
                                 terminal_error = terminal_detail
                             # Only a reply of Hiro's own words keeps what it read and left: one that failed before
                             # anything of it reached the person changes nothing
-                            skills_due = skills_due or event_name == GRAPH_REPLY_COMPLETED
+                            skills_due = skills_due or event_name in _ANSWERS
                             await self._comm.graph_subscriber.dispatch(
                                 msg, event_name, payload,
                             )
-                            if skills_due and event_name == GRAPH_REPLY_COMPLETED:
+                            if skills_due and event_name in _ANSWERS:
                                 await self._keep_skills(msg.routing.id, character_id, scope.skills)
                                 skills_due = False
                     elif stream_mode == "updates":
                         input_preview = input_preview or _update_text_preview(chunk, "user_text")
-                        output_preview = output_preview or _update_text_preview(chunk, "reply_text")
+                        output_preview = (output_preview or _update_text_preview(chunk, "reply_text")
+                                          or _update_text_preview(chunk, "emoji_alone"))
                     # ``updates`` chunks are useful for fineinfo only; per-node
                     # human-first lines are emitted by the nodes themselves.
         except asyncio.CancelledError:
@@ -936,6 +961,7 @@ class AgentManager:
                 )
         finally:
             after_turn.reset(after_token)
+            hand_on.reset(hand_on_token)
             if accumulator is not None:
                 run_row = {
                     "status": terminal_status,
@@ -959,7 +985,7 @@ class AgentManager:
             if skills_due:  # the turn was cut off just as its reply went out
                 await self._keep_skills(msg.routing.id, character_id, scope.skills)
             tools_used = self._comm.graph_subscriber.tools_of(msg.routing.id)
-            self._comm.graph_subscriber.end_run(msg.routing.id)
+            await self._comm.graph_subscriber.end_run(msg.routing.id)
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
             log.fineinfo(
                 f"graph done — {peer} · {comm_kind(msg)} · {elapsed_ms}ms",
@@ -1262,9 +1288,8 @@ class AgentManager:
 
     def _with_backups(self, llm_entry: Any, use: str, *, what: str) -> backups.WithBackups:
         """The model ``llm_entry`` names and its profile's usable backups, each through the AI gate for ``use``."""
-        tries = backups.job_tries(self._ctx.workspace_path, llm_entry, use, prefs=self._current_preferences(),
-                                  credential_store=self._credentials)
-        return backups.WithBackups(tries, limited=backups.limits_of(self._ctx.workspace_path, use), what=what)
+        return backups.for_job(self._ctx.workspace_path, llm_entry, use, prefs=self._current_preferences(), what=what,
+                               credential_store=self._credentials)
 
     def _load_character_for_channel(self, character_id: str):
         from ..domain.character import default_character_id, load_character_from_disk
@@ -1590,6 +1615,12 @@ class AgentManager:
 
         return load_preferences(self._ctx.workspace_path)
 
+    @property
+    def felt(self) -> FeltReplies | None:
+        """Where a reply's feeling is handed to the voice that says it; None before the graph is up."""
+        services = getattr(self._graph, "services", None)
+        return services.felt if services is not None else None
+
     def _mind_names_feelings(self) -> bool:
         """Whether the mind names the feeling beside its words, the first way; else a decision model picks it from
         the finished words (``prefs.feelings.way``, Hiro Row 1 - Body phase 5). Not with both of the reply's switches
@@ -1772,25 +1803,31 @@ class AgentManager:
             log.warning("⚠️ Hiro didn't finish stopping in time — the server stops its parts anyway",
                         waited_s=timeout)
 
+    async def _free_unused_voices(self, workspace_path: Path, changes: dict[str, tuple[Any, Any]]) -> None:
+        """A voice in the home gives its graphics memory back once no reply is spoken with it."""
+        from ..services.voice.home_memory import free_unused
+
+        await free_unused(workspace_path, self._ctx.preferences.current, self._credentials)
+
     async def _reload_stt_on_change(
         self,
         workspace_path,
         changes: dict[str, tuple[Any, Any]],
     ) -> None:
-        """Rebuild ``STTService`` after ``llm.default_stt`` changes.
+        """Rebuild ``STTService`` after the transcription profile Hiro listens with changed.
 
-        Called by ``PreferenceReactor`` when an effective change to
-        ``llm.default_stt`` is observed for this workspace. Builds a fresh
-        ``STTService`` and swaps it onto both the manager and the live graph
-        so the next message uses the new model.
+        Called by ``PreferenceReactor`` for another pick (``llm.listen_profile``) or an edited profile
+        (``listen.profiles``). Builds a fresh ``STTService`` and swaps it onto both the manager and the live graph
+        so the next message uses the new model. A profile's languages and daily limit are read at each voice
+        message, so they alone rebuild nothing.
         """
-        old_value, new_value = changes.get("llm.default_stt", (None, None))
-        ok = await self._attach_new_stt_service(context="preferences.default_stt")
+        if all(path.startswith("listen.") and path.endswith((".languages", ".max_cost_day")) for path in changes):
+            return
+        ok = await self._attach_new_stt_service(context="preferences.listen_profile")
         if ok:
             log.info(
                 "✅ STT reloaded — preferences",
-                old=old_value,
-                new=new_value,
+                changed=sorted(changes),
                 available=self._stt.is_available() if self._stt is not None else False,
             )
 
@@ -1995,14 +2032,14 @@ def _with_profile_instructions(system_prompt: str, llm_entry: Any) -> str:
 
 def _job_profile_ids(prefs: Any) -> set[str]:
     """Every AI profile one of Hiro's jobs uses now, its fallbacks included (the default profile's too)."""
-    from ..domain.preferences import JOB_PRESETS, ai_fallback_chain
+    from ..domain.preferences import JOB_PRESETS, fallback_chain
     from ..domain.preferences.jobs import job_profile_ref
 
     ids: set[str] = set()
     for job in JOB_PRESETS:
         ref = job_profile_ref(prefs, job)
         if ref is not None:
-            ids.update(ai_fallback_chain(prefs.ai.profiles, ref))
+            ids.update(fallback_chain(prefs.ai.profiles, ref))
     return ids
 
 

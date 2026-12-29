@@ -8,10 +8,6 @@ import {
   type WorkspacePreferences
 } from '$lib/api/preferences';
 import { getPreferencesSchema } from '$lib/api/preferences-schema';
-import {
-  applyModelIdToDraft,
-  type PrefModelIdPath
-} from '$lib/features/preferences/shared/preferences-model-picker';
 import { createLocalModelDownloads } from '$lib/features/preferences/state/local-model-downloads.svelte';
 import { createModelCatalog } from '$lib/features/preferences/state/model-catalog.svelte';
 import {
@@ -28,7 +24,10 @@ import type { ToastKind } from '$kit/ui/toast.svelte';
 
 type Notify = (kind: ToastKind, message: string) => void;
 
-export function createPreferencesController(notify: Notify) {
+/** Edits the page keeps beside the preferences (the Hiro tab's), so one question covers both. */
+export type EditsBeside = { readonly dirty: boolean; undo: () => void };
+
+export function createPreferencesController(notify: Notify, beside: EditsBeside) {
   // Composed stores: the model catalog (picker options + providers + active-providers + reload) and
   // the local-model download lifecycle. The controller re-exposes them through its public API.
   const catalog = createModelCatalog(notify);
@@ -64,7 +63,7 @@ export function createPreferencesController(notify: Notify) {
   const canSave = $derived(dirty && !busy && !loading && !hasSectionErrors);
 
   const unsaved = createUnsavedGuard(
-    () => dirty,
+    () => dirty || beside.dirty,
     () => true,
     (next) => {
       forceClean = !next;
@@ -93,11 +92,6 @@ export function createPreferencesController(notify: Notify) {
   function setSectionError(sectionId: string, message: string | null) {
     if (sectionErrors[sectionId] === message) return;
     sectionErrors = { ...sectionErrors, [sectionId]: message };
-  }
-
-  function setModelId(path: PrefModelIdPath, id: string | null) {
-    if (!draft) return;
-    if (applyModelIdToDraft(draft, path, id)) markDirty();
   }
 
   // Persist one or more prompt paths to the backend IMMEDIATELY from a prompt-editor dialog,
@@ -176,12 +170,12 @@ export function createPreferencesController(notify: Notify) {
   }
 
   async function resetDraft() {
-    if (!baseline) return;
     if (!(await unsaved.confirmDiscard())) return;
     abandonDraft();
   }
 
   function abandonDraft() {
+    beside.undo();
     if (!baseline) return;
     draft = cloneWorkspacePreferences(baseline);
     forceClean = false;
@@ -272,7 +266,6 @@ export function createPreferencesController(notify: Notify) {
     sectionDescription,
     markDirty,
     setSectionError,
-    setModelId,
     downloadReranker: downloads.downloadReranker,
     cancelReranker: downloads.cancelReranker,
     downloadEmbedder: downloads.downloadEmbedder,

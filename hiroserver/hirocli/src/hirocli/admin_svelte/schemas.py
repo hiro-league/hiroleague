@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class ApiResponse(BaseModel):
@@ -71,6 +71,13 @@ class ProviderAddApiKeyRequest(BaseModel):
     api_key: str
     # Non-secret vendor account id — required by providers with requires_account_id (cloudflare).
     account_id: str | None = None
+    # Ask the provider about the key first; False keeps it as it is (the person's choice when it can't be asked)
+    check: bool = True
+
+
+class ProviderEnvKeysRequest(BaseModel):
+    provider_ids: list[str]
+    check: bool = True
 
 
 class ProviderSetEndpointRequest(BaseModel):
@@ -133,9 +140,27 @@ class ChatChannelMessageSendRequest(BaseModel):
     audio_base64: str | None = None
     audio_mime_type: str | None = None
     audio_duration_ms: int | None = None
-    request_voice_reply: bool = False
     use_knowledge: bool = True
     disable_tools: bool = False
+    # The id of an earlier message of the chat this one replies to
+    reply_to: str | None = None
+
+
+class MessageEmojiRequest(BaseModel):
+    """The signed-in person's emoji on a message; "" takes it off."""
+
+    emoji: str = Field(max_length=64)
+
+
+class MessageEmojis(BaseModel):
+    """The emojis on a message, each only when there is one."""
+
+    person: str | None = None
+    hiro: str | None = None
+
+
+class MessageEmojisAnswer(BaseModel):
+    emojis: MessageEmojis
 
 
 class LogsTailRequest(BaseModel):

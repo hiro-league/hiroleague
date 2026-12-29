@@ -105,7 +105,7 @@ def test_a_good_key_is_checked_then_saved_and_picks_chat_and_memory(ctx: Context
     assert CredentialStore(ctx.path, ctx.workspace_id).is_configured("openai")
     assert by_id(ctx)["ai"].done and by_id(ctx)["memory"].done
     names = [get_model_catalog().get_model(prefs.ai.profiles[prefs.llm.chat_profile].model).display_name,
-             get_model_catalog().get_model(prefs.llm.default_stt).display_name]
+             get_model_catalog().get_model(prefs.listen.profiles[prefs.llm.listen_profile].model).display_name]
     assert saved.said.startswith(f"Hiro chats with {names[0]}, listens with {names[1]} and remembers with ")
 
 
@@ -160,13 +160,14 @@ def test_another_model_than_the_recommended_one_is_picked(ctx: Context, provider
 
 
 def test_picking_hiros_chat_makes_the_background_jobs_profiles_and_they_follow_it(ctx: Context, provider: list) -> None:
-    # The default profile and the three jobs it doesn't fit get profiles of their own, made from chat's model. When
+    # The default profile and the five jobs it doesn't fit get profiles of their own, made from chat's model. When
     # setup moves chat to another model, those still on chat's old one move with it; one the owner changed stays.
     fill(ctx, "ai", {"provider": "openai", "api_key": GOOD_KEY})
     prefs = load_preferences(ctx.path)
     first = prefs.ai.profiles[prefs.llm.chat_profile or ""].model
     made = {"background": prefs.llm.background_profile, "memory": prefs.memory.retrieval.profile,
-            "initiation": prefs.initiation.profile, "knowledge": prefs.knowledge.answering.profile}
+            "initiation": prefs.initiation.profile, "knowledge": prefs.knowledge.answering.profile,
+            "graph_extraction": prefs.graph.extraction_profile, "graph_small": prefs.graph.small_profile}
     assert all(pid and (prefs.ai.profiles[pid].model, prefs.ai.profiles[pid].preset) == (first, job)
                for job, pid in made.items())
     chat = next(f for f in by_id(ctx)["ai"].fields if f.key == "chat_model")
@@ -178,8 +179,9 @@ def test_picking_hiros_chat_makes_the_background_jobs_profiles_and_they_follow_i
 
     prefs = load_preferences(ctx.path)
     models = {job: prefs.ai.profiles[pid or ""].model for job, pid in made.items()}
-    assert models == {"background": other, "memory": other, "initiation": other, "knowledge": owners}
-    assert len(prefs.ai.profiles) == 5  # chat's and the four: none made twice
+    assert models == {"background": other, "memory": other, "initiation": other, "knowledge": owners,
+                      "graph_extraction": other, "graph_small": other}
+    assert len(prefs.ai.profiles) == 7  # chat's and the six: none made twice
 
 
 def test_another_providers_model_is_refused_before_the_key_is_checked(ctx: Context, provider: list) -> None:
@@ -259,3 +261,18 @@ def test_an_unknown_item_or_one_set_on_its_page_is_refused(ctx: Context) -> None
         fill(ctx, "nope", {})
     with pytest.raises(SetupError, match="set on its page"):
         fill(ctx, "phone", {})
+
+
+def test_hiro_setup_offers_a_voice_with_a_key_that_can_speak_off_unless_picked(ctx: Context, provider: list) -> None:
+    voice = next(f for f in by_id(ctx)["ai"].fields if f.key == "voice")
+    assert (voice.label, voice.required) == ("Hiro speaks with", False)
+    assert options_for(voice, {"provider": "openai"}) == []  # nothing to ask
+    offered = options_for(voice, {"provider": "google"})
+    assert offered[0].value == "off" == recommended(voice, {"provider": "google"}) and len(offered) > 1
+    fill(ctx, "ai", {"provider": "google", "api_key": GOOD_KEY, "voice": "off"})
+    assert load_preferences(ctx.path).voice.hiro_profile is None
+    _, saved = fill(ctx, "ai", {"provider": "google", "api_key": GOOD_KEY, "voice": offered[1].value})
+    prefs = load_preferences(ctx.path)
+    assert saved.saved and "speaks with" in saved.said
+    assert prefs.voice.hiro_profile and prefs.voice.replies_with == "random" and by_id(ctx)["voice"].done
+    assert "voice" not in [f.key for f in by_id(ctx)["ai"].fields]  # changed on its own page from here

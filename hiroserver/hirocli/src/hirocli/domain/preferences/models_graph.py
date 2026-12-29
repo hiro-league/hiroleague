@@ -184,14 +184,14 @@ class GraphPreferences(BaseModel):
             "(BM25-only) — disabled when scope includes episodes."
         ),
     )
-    # Which graph elements the fact-search reads from (decision: extends D3). Default keeps
-    # today's behavior; lift to ``edges_and_nodes`` to recall attribute memories that live on
-    # ``EntityNode.summary`` (e.g. "Misho turned 50…"). ``edges_nodes_episodes`` also matches
+    # Which graph elements the fact-search reads from (decision: extends D3). The default reads the
+    # facts and each entity's summary (Michel's call): what is true of one person alone (an age, a
+    # job) lives on ``EntityNode.summary``, which ``edges`` never reads. ``edges_nodes_episodes`` also matches
     # raw conversation text via BM25 — useful as a last-resort recall when structured layers
     # miss; precision suffers. See :meth:`_validate_search_scope_recipe` for the MMR×episodes
     # incompatibility (graphiti-core's ``EpisodeReranker`` has no MMR).
     search_scope: KnowledgeGraphSearchScope = Field(
-        default="edges",
+        default="edges_and_nodes",
         title="Search scope",
         description=(
             "Which graph elements memory recall and knowledge retrieval READ from (orthogonal "

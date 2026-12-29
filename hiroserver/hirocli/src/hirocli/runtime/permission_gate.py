@@ -238,7 +238,7 @@ class StartsNothing:
     reads_limits: bool = True
 
     def judge(self, event: Event, limits: LimitsPreferences, now: datetime, started: StartedToday) -> Verdict | None:
-        return Verdict(DROP, self.name, "Hiro starts nothing (Don't start conversations)") if limits.starts_nothing \
+        return Verdict(DROP, self.name, "Hiro starts nothing (starting conversations is off)") if limits.starts_nothing \
             else None
 
 

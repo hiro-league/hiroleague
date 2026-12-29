@@ -20,7 +20,10 @@ class InitiationPreferences(BaseModel):
         ge=5,
         le=2880,
         title="Wake frequency",
-        description="How often Hiro wakes for each person to decide whether to start a conversation, in minutes.",
+        description=(
+            "How often Hiro wakes for each person to decide whether to start a conversation, in minutes. "
+            "Under 1 hour, Claude can reuse the last wake, which costs less."
+        ),
     )
     wakes_kept_days: int = Field(
         default=DEFAULT_WAKES_KEPT_DAYS,

@@ -10,8 +10,8 @@ export type NavTab = {
   id: string;
   label: string;
   icon: string;
-  /** The core feature that opens it, when it needs more than the page does. */
-  feature?: CoreFeature;
+  /** The core feature that opens it, when it needs more than the page does; of several, any one. */
+  feature?: CoreFeature | readonly CoreFeature[];
   /** Only while this ledger feature is on (in this build, and not switched off by the owner). */
   ledger?: FeatureId;
   /** Its own tabs: then the address names one of these, never the tab itself. */
@@ -74,16 +74,18 @@ export const navItems: NavItem[] = [
   },
   // The family's devices; the channels they chat through are on Extensions (Unified communication, phase 2).
   { group: 'Communication', label: 'Devices', path: '/devices', icon: 'cpu', ledger: 'devices', features: ['devices'] },
-  // Characters shows one tab, Browse, beside the character that is open: nothing to pick in the menu.
-  { group: 'Communication', label: 'Characters', path: '/characters', icon: 'user', features: ['assistant.characters'] },
+  // Characters shows one tab, Browse, beside the character that is open: nothing to pick in the menu. While it is hidden,
+  // Hiro is the only character, edited in Settings, Hiro, where its address leads (routes/characters/+page.ts).
+  { group: 'Communication', label: 'Characters', path: '/characters', icon: 'user', ledger: 'characters', features: ['assistant.characters'] },
   {
     group: 'Communication',
-    label: 'Chat channels',
+    // While the Channels tab is hidden, the page is its messages alone, with no tabs (menu.ts).
+    label: 'Chats',
     path: '/chats',
     icon: 'message',
     features: ['conversations'],
     tabs: [
-      { id: 'channels', label: 'Channels', icon: 'hash' },
+      { id: 'channels', label: 'Channels', icon: 'hash', ledger: 'chat_channels' },
       { id: 'messages', label: 'Messages', icon: 'messages' }
     ]
   },
@@ -125,7 +127,17 @@ export const navItems: NavItem[] = [
     features: ['ai.providers', 'ai.profiles'],
     // Permissions phase 2: Providers and Models need ai.providers (keys and costs), Profiles ai.profiles
     tabs: [
-      { id: 'providers', label: 'Providers', icon: 'plug', feature: 'ai.providers' },
+      {
+        id: 'providers',
+        label: 'Providers',
+        icon: 'plug',
+        feature: 'ai.providers',
+        subs: [
+          { id: 'providers', label: 'Cloud', icon: 'cloud' },
+          { id: 'providers-plan', label: 'Plan', icon: 'person' },
+          { id: 'providers-local', label: 'Local', icon: 'server' }
+        ]
+      },
       { id: 'models', label: 'Models', icon: 'boxes', feature: 'ai.providers' },
       {
         id: 'profiles',
@@ -135,6 +147,7 @@ export const navItems: NavItem[] = [
         subs: [
           { id: 'profiles', label: 'AI profiles', icon: 'sparkles' },
           { id: 'voices', label: 'Voice profiles', icon: 'voice' },
+          { id: 'transcription', label: 'Transcription profiles', icon: 'mic' },
           { id: 'embedders', label: 'Embedding profiles', icon: 'layers' },
           { id: 'rerankers', label: 'Reranker profiles', icon: 'sort' },
           { id: 'decisions', label: 'Decision profiles', icon: 'split' },
@@ -148,15 +161,18 @@ export const navItems: NavItem[] = [
     label: 'Settings',
     path: '/preferences',
     icon: 'settings',
-    features: ['settings'],
-    // Each tab's fields: features/preferences/shared/preferences-tabs.ts
+    features: ['settings', 'assistant.characters'],
+    // Each tab's fields: features/preferences/shared/preferences-tabs.ts. Two features on one page: Hiro holds
+    // its character (photo, name and texts) and two settings (its chat and voice), and shows each person what is theirs
     tabs: [
-      { id: 'models', label: 'General', icon: 'sliders' },
-      { id: 'agent', label: 'Agent', icon: 'bot' },
-      { id: 'graph-engine', label: 'Memory', icon: 'brain' },
-      { id: 'knowledge', label: 'Knowledge', icon: 'database', ledger: 'knowledge' },
-      // Hiro Row 1 - Mind A: the permission gate's limits, where Hiro's messages go, the parts of the day
-      { id: 'reminders', label: 'Reminders and limits', icon: 'bell' }
+      { id: 'models', label: 'General', icon: 'sliders', feature: 'settings' },
+      { id: 'agent', label: 'Agent', icon: 'bot', feature: 'settings' },
+      { id: 'graph-engine', label: 'Memory', icon: 'brain', feature: 'settings' },
+      { id: 'hiro', label: 'Hiro', icon: 'user', feature: ['assistant.characters', 'settings'] },
+      // What the owner switches on or off as a whole: initiation and reminders, and the limits on what they send
+      { id: 'features', label: 'Features', icon: 'toggle', feature: 'settings' },
+      { id: 'skills-tools', label: 'Skills and tools', icon: 'wrench', feature: 'settings' },
+      { id: 'knowledge', label: 'Knowledge', icon: 'database', feature: 'settings', ledger: 'knowledge' }
     ]
   },
   {

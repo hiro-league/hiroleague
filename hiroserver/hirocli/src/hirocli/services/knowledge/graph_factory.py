@@ -30,7 +30,6 @@ from hiro_memory.graph.ingest_ledger import (
 from hiro_memory.graph.ledger_tracer import record_rerank_usage
 from graphiti_core.llm_client.config import ModelSize
 
-from hirocli.domain.model_factory import with_structured_output_compat
 from hirocli.domain.preferences import (
     ModelTuning,
     ResolvedModel,
@@ -40,7 +39,9 @@ from hirocli.domain.preferences import (
     resolve_graphiti_extraction_model,
     resolve_graphiti_small_model,
 )
-from hirocli.services.ai_ask.gate import GateLimitReached, Payer, chat_model, profile_payer
+from hirocli.services.ai_ask import backups
+from hirocli.services.ai_ask.gate import GateLimitReached, profile_payer
+from hirocli.services.ai_ask.structured import in_form
 from hirocli.services.ai_ask.usage import JobLimits
 
 if TYPE_CHECKING:
@@ -67,8 +68,9 @@ class NoGraphEmbedder(ValueError):
     doing so. Memory's factory catches this one and leaves memory off, so the server starts."""
 
 
-def _spec(resolved: ResolvedModel) -> GraphitiModelSpec:
-    """ResolvedModel (id + profile params) → adapter spec."""
+def _spec(resolved: ResolvedModel, prefs: WorkspacePreferences) -> GraphitiModelSpec:
+    """ResolvedModel (id + profile params) → adapter spec. ``chain``: the profiles behind it, so a model kept for the
+    spec is built again when one of its backups changes."""
     return GraphitiModelSpec(
         model_id=resolved.model_id,
         tuning=ModelTuning(
@@ -79,6 +81,21 @@ def _spec(resolved: ResolvedModel) -> GraphitiModelSpec:
         ),
         profile_id=resolved.profile_id or "",
         profile_name=resolved.profile_name or "",
+        chain=backups.chain_key(prefs, resolved),
+    )
+
+
+def _resolved(spec: GraphitiModelSpec) -> ResolvedModel:
+    """Adapter spec → the ResolvedModel it was made from (what ``backups`` builds a job's model from)."""
+    tuning = ModelTuning.model_validate(spec.tuning)
+    return ResolvedModel(
+        model_id=spec.model_id,
+        temperature=tuning.temperature,
+        max_tokens=tuning.max_tokens,
+        thinking=tuning.thinking,
+        num_ctx=tuning.num_ctx,
+        profile_id=spec.profile_id,
+        profile_name=spec.profile_name,
     )
 
 
@@ -98,15 +115,16 @@ def _limited_spec_source(
         job = "graph_small" if size == ModelSize.small else "graph_extraction"
         resolve = resolve_graphiti_small_model if size == ModelSize.small else resolve_graphiti_extraction_model
         limits = JobLimits(workspace_path, job)
+        prefs = preferences_runtime_for(workspace_path).current
         resolved = resolve(
-            preferences_runtime_for(workspace_path).current,
+            prefs,
             workspace_path,
             workspace_id=workspace_id,
             credential_store=credential_store,
             limits=limits,
         )
         if resolved is not None:
-            return _spec(resolved)
+            return _spec(resolved, prefs)
         if limits.stopped:
             raise GraphLimitReached(f"The graph's AI limit is used: {limits.words()}", limits.words())
         return built[size]
@@ -140,16 +158,17 @@ def _on_graph_usage(usage: GraphitiLLMUsage) -> None:
 def _model_builder(
     workspace_path: Path, workspace_id: str | None, credential_store: "CredentialStore | None"
 ) -> Any:
-    """The graph's chat models, made by the AI gate: each call counted, and limited, under the AI profile its spec
-    names (the profile the graph's job resolved to, a fallback's included)."""
+    """The graph's chat models, made by the AI gate: each call counted, and limited, under the AI profile that runs it
+    (the one its spec names, which the graph's job resolved to, or a backup of it)."""
+    from hirocli.runtime.preferences_runtime import preferences_runtime_for
 
     def build(spec: GraphitiModelSpec) -> Any:
-        payer = Payer("graph", "ai", spec.profile_id, spec.profile_name)
-        return chat_model(
+        return backups.for_job(
             workspace_path,
-            spec.model_id,
-            payer,
-            tuning=spec.tuning,
+            _resolved(spec),
+            "graph",
+            prefs=preferences_runtime_for(workspace_path).current,
+            what="the memory graph",
             workspace_id=workspace_id,
             credential_store=credential_store,
         )
@@ -171,11 +190,6 @@ def kept_graph_width(workspace_path: Path, embedder_model_id: str) -> int | None
     if not is_graph_indexed(workspace_path):
         return None
     return indexed_width(workspace_path) or _WIDTH_BEFORE_SIZES.get(embedder_model_id)
-
-
-def _structured_output(model: Any, schema: Any) -> Any:
-    # Provider quirks (DeepSeek thinking mode, Claude's forced tool choice) are the core's to handle.
-    return with_structured_output_compat(model, schema, include_raw=True)
 
 
 def build_graph_service(
@@ -241,7 +255,7 @@ def build_graph_service(
     observability = prefs.graph.observability
     observe = observability != "off"
 
-    medium_spec, small_spec = _spec(extraction), _spec(small)
+    medium_spec, small_spec = _spec(extraction, prefs), _spec(small, prefs)
     llm_client = GraphitiLLMClient(
         medium=medium_spec,
         small=small_spec,
@@ -253,7 +267,7 @@ def build_graph_service(
             credential_store,
             {ModelSize.medium: medium_spec, ModelSize.small: small_spec},
         ),
-        structured_output=_structured_output,
+        structured_output=in_form,
         # Route per-call usage into the active ingest episode (no-op outside
         # ingest, so retrieval/memory paths are unaffected). An explicit
         # ``on_usage`` still overrides for callers that want their own sink.

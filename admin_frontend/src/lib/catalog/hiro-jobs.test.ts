@@ -11,7 +11,8 @@ import {
   jobFallbackLine,
   jobsUsingProfile,
   resolveJobProfile,
-  voiceProfileLine
+  voiceProfileLine,
+  profileNames
 } from './hiro-jobs';
 
 const profile = (label: string, model: string, extra: Partial<AiProfile> = {}): AiProfile => ({
@@ -25,6 +26,7 @@ const profile = (label: string, model: string, extra: Partial<AiProfile> = {}): 
   max_cost_day: 1,
   max_per_hour: null,
   at_once: 1,
+  warn_near_limit: false,
   fallback: null,
   preset: null,
   ...extra
@@ -140,7 +142,11 @@ describe("Hiro's jobs (Phase 7b step 5)", () => {
       }))
     ).toBe('OpenAI · GPT · thinking: model default');
     expect(
-      voiceProfileLine({ label: 'V', model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: 'Kore', style: '', max_cost_day: 1 })
+      voiceProfileLine({ label: 'V', model: 'google:gemini-3.8-flash-tts', voice: 'kore', voice_label: 'Kore', style: '', prompt: '', fallback: null, max_cost_day: 1 })
     ).toBe('google · gemini-3.8-flash-tts · Kore');
   });
+});
+
+it('names profiles in order, and shows an id that has no profile', () => {
+  expect(profileNames(['b', 'gone', 'a'], [{ id: 'a', name: 'Fast' }, { id: 'b', name: 'Slow' }])).toBe('Slow, gone, Fast');
 });

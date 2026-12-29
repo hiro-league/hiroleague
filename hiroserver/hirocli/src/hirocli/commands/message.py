@@ -23,7 +23,6 @@ def register(app: typer.Typer, console: Console) -> None:
             Optional[str],
             typer.Option("--workspace", "-W", help="Workspace id or display name (default: registry default)."),
         ] = None,
-        voice_reply: Annotated[bool, typer.Option("--voice-reply", "-V")] = False,
         text: Annotated[Optional[str], typer.Option("--text", "-t", help="Text body.")] = None,
         audio: Annotated[
             Optional[Path],
@@ -37,6 +36,10 @@ def register(app: typer.Typer, console: Console) -> None:
             Optional[str],
             typer.Option("--mime-type", help="MIME for --audio, e.g. audio/webm. Required with --audio."),
         ] = None,
+        reply_to: Annotated[
+            Optional[str],
+            typer.Option("--reply-to", help="Id of an earlier message of this conversation it replies to."),
+        ] = None,
     ) -> None:
         """Send a workspace-owner chat message; requires Hiro server running for this workspace."""
 
@@ -49,7 +52,6 @@ def register(app: typer.Typer, console: Console) -> None:
         wp = Path(entry.path)
         params: dict[str, object] = {
             "channel_id": channel_id,
-            "request_voice_reply": voice_reply,
             "workspace": entry.id,
         }
 
@@ -75,6 +77,8 @@ def register(app: typer.Typer, console: Console) -> None:
             params["audio_duration_ms"] = int(duration_ms)
         else:
             params["text"] = text.strip()  # type: ignore[union-attr]
+        if reply_to:
+            params["reply_to"] = reply_to
 
         try:
             out = post_invoke_sync(wp, "message_send", params)
@@ -87,3 +91,24 @@ def register(app: typer.Typer, console: Console) -> None:
             f"→ channel [cyan]{out.get('channel_id')}[/cyan]",
         )
 
+    @app.command("react")
+    def react(
+        channel_id: Annotated[int, typer.Option("--channel", "-c", help="Conversation channel id.")],
+        message_id: Annotated[str, typer.Option("--message", "-m", help="Id of the message.")],
+        *,
+        emoji: Annotated[str, typer.Option("--emoji", "-e", help="One emoji; left out, yours is taken off.")] = "",
+        workspace: Annotated[
+            Optional[str],
+            typer.Option("--workspace", "-W", help="Workspace id or display name (default: registry default)."),
+        ] = None,
+    ) -> None:
+        """Put the workspace owner's emoji on a message; requires Hiro server running for this workspace."""
+        try:
+            entry, _ = resolve_workspace(workspace)
+            out = post_invoke_sync(Path(entry.path), "message_react", {
+                "channel_id": channel_id, "message_id": message_id, "emoji": emoji, "workspace": entry.id})
+        except Exception as exc:
+            console.print(f"[red]{exc}[/red]")
+            raise typer.Exit(code=1) from exc
+        on = " ".join((out.get("emojis") or {}).values()) or "none"
+        console.print(f"[green]Done[/green] emojis on the message: {on}")

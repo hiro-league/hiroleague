@@ -24,7 +24,11 @@ DOORS: dict[str, tuple[str, set[str]]] = {
             "services/knowledge/reranker.py",  # hands its build to GatedReranker (resolve_reranker)
         },
     ),
-    "Google's speech": (r"\bgemini_speech\.(speak|design)\s*\(", {"services/voice/engine.py", "tools/voice.py"}),
+    "Google's speech": (r"\bgemini_speech\.(speak|design)\s*\(", {"services/voice/providers.py", "tools/voice.py"}),
+    "ElevenLabs' speech": (r"\belevenlabs_speech\.speak\s*\(", {"services/voice/providers.py"}),
+    "a home server's speech": (r"\baudio_cpp_speech\.speak\s*\(", {"services/voice/providers.py"}),
+    # A provider's own call skips the gate: only the engine, which asks it first, makes one
+    "a voice provider": (r"\bPROVIDERS\[[^\]]+\]\.speak\s*\(|\bspeaker\.speak\s*\(", {"services/voice/engine.py"}),
     "a speech-to-text provider": (r"\bprovider\.transcribe\s*\(", {"services/stt/service.py"}),
     "the image service": (r"\bcreate_image_gen_service\s*\(", {"services/image_gen/__init__.py", "tools/image_gen.py"}),
     # Decision models: one client, which checks and counts each call through the gate itself
@@ -35,6 +39,7 @@ DOORS: dict[str, tuple[str, set[str]]] = {
 NOT_THE_GATE = {
     "domain/model_factory.py": "defines the builders",
     "services/ai_ask/providers.py": "the ask runner counts each ask (runner.py, count_async)",
+    "services/voice/providers.py": "the registry over the clients; engine.py asks the gate before it speaks with one",
     "services/image_gen/__init__.py": "defines the image service's factory",
     "services/knowledge/reranker.py": "its callers pass a Payer; resolve_reranker wraps the client in GatedReranker",
 }

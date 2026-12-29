@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from hirocli.domain.preferences import VOICE_PROVIDERS
 from hirocli.domain.model_catalog import (
     ModelCatalog,
     clear_model_catalog_cache,
@@ -37,7 +38,7 @@ def test_bundled_catalog_loads() -> None:
     # OpenAI's speech models retire on January 6, 2027: Gemini is the one voice provider.
     openai = cat.get_provider("openai")
     assert openai is not None and openai.tts_voices == [] and "tts" not in cat.suggested_defaults("openai")
-    assert not [m.id for m in cat.list_models(model_kind="tts") if not m.id.startswith("google:")]
+    assert {m.provider_id for m in cat.list_models(model_kind="tts")} == set(VOICE_PROVIDERS)
     google = cat.get_provider("google")
     assert google is not None and len(google.tts_voices) >= 25
     assert any(v.id == "Kore" for v in google.tts_voices)
@@ -45,8 +46,10 @@ def test_bundled_catalog_loads() -> None:
         "google:gemini-4-carbon",
         "google:gemini-4-neon",
         "google:gemini-4-hydrogen",
+        "google:gemini-helium",
         "google:gemini-3.8-flash",
         "google:gemini-3.5-flash-lite",
+        "google:gemini-transcribe-1",
         "google:gemini-3.8-flash-tts",
         "google:gemini-3.8-flash-lite-tts",
     ):
@@ -54,7 +57,7 @@ def test_bundled_catalog_loads() -> None:
 
     # Argon is retired: Google answers it with "no longer available".
     assert cat.get_model("google:gemini-4-argon") is None
-    # `minimal` is not supported on any Gemini 4 model; only Neon and Hydrogen take `xhigh`.
+    # `minimal` is not supported on any gemini-4-* model; only Neon and Hydrogen take `xhigh`.
     gemini4 = {m: cat.get_model(f"google:gemini-4-{m}") for m in ("carbon", "neon", "hydrogen")}
     assert all("minimal" not in spec.reasoning_efforts for spec in gemini4.values())
     assert {m for m, spec in gemini4.items() if "xhigh" in spec.reasoning_efforts} == {"neon", "hydrogen"}
@@ -74,6 +77,16 @@ def test_bundled_catalog_loads() -> None:
     assert "max" in sonnet.reasoning_efforts
     opus = cat.get_model("anthropic:claude-opus-5-5")
     assert opus is not None and opus.thinking_off_type is None
+    # 5.6: neither can turn thinking off (Sonnet 5.6 refuses between_tools), at 5.5's prices.
+    for name, before in (("opus", opus), ("sonnet", sonnet)):
+        newer = cat.get_model(f"anthropic:claude-{name}-5-6")
+        assert newer is not None and newer.thinking_off_type is None
+        assert newer.model_class == before.model_class and newer.reasoning_efforts == before.reasoning_efforts
+        assert newer.pricing is not None and before.pricing is not None
+        assert newer.pricing.input_per_1m_tokens == before.pricing.input_per_1m_tokens
+        assert newer.pricing.output_per_1m_tokens == before.pricing.output_per_1m_tokens
+    anthropic = cat.get_provider("anthropic")
+    assert anthropic is not None and (anthropic.recommended_models or {})["chat"] == "anthropic:claude-sonnet-5-6"
 
     voyage_rr = cat.get_model("voyage:rerank-3")
     assert voyage_rr is not None and voyage_rr.pricing is not None
@@ -383,6 +396,35 @@ def test_gemini_flash_cost_uses_cached_input_rate() -> None:
     assert first.estimated_total + second.estimated_total == pytest.approx(0.0040089)
 
 
+def test_claude_input_is_priced_by_what_was_read_kept_5_minutes_and_kept_an_hour() -> None:
+    cat = get_model_catalog()
+
+    def cost(**tokens: int) -> float:
+        return cat.estimate_token_usage_cost(model_id="anthropic:claude-sonnet-5-6", **tokens).estimated_total
+
+    # A million tokens of each kind: $2 plain, $0.10 read, $2.50 kept 5 minutes, $4 kept an hour, $10 written
+    million = 1_000_000
+    assert cost(input_tokens=million) == pytest.approx(2.0)
+    assert cost(input_tokens=million, cached_input_tokens=million) == pytest.approx(0.10)
+    assert cost(input_tokens=million, cache_write_5m_tokens=million) == pytest.approx(2.50)
+    assert cost(input_tokens=million, cache_write_1h_tokens=million) == pytest.approx(4.0)
+    assert cost(output_tokens=million) == pytest.approx(10.0)
+    # One call of every kind: input_tokens is the whole input, 1,000 of it plain
+    assert cost(input_tokens=10_000, cached_input_tokens=5_000, cache_write_5m_tokens=3_000,
+                cache_write_1h_tokens=1_000, output_tokens=100) == pytest.approx(
+        (1_000 * 2 + 5_000 * 0.10 + 3_000 * 2.50 + 1_000 * 4 + 100 * 10) / million)
+
+
+def test_every_claude_model_has_its_own_price_for_what_it_keeps() -> None:
+    claude = [m for m in get_model_catalog().list_models(provider_id="anthropic") if m.pricing is not None]
+    assert claude
+    for model in claude:
+        price = model.pricing
+        assert price.cached_input_per_1m_tokens is not None, model.id
+        assert price.cache_write_5m_per_1m_tokens == pytest.approx(price.input_per_1m_tokens * 1.25), model.id
+        assert price.cache_write_1h_per_1m_tokens == pytest.approx(price.input_per_1m_tokens * 2), model.id
+
+
 def test_estimate_tts_usage_cost_gemini_uses_text_and_audio_tokens() -> None:
     cat = get_model_catalog()
 
@@ -398,14 +440,20 @@ def test_estimate_tts_usage_cost_gemini_uses_text_and_audio_tokens() -> None:
     assert estimate.estimated_total == pytest.approx(0.00185)
 
 
-def test_estimate_tts_usage_cost_unsupported_provider_is_unpriced() -> None:
+def test_estimate_tts_usage_cost_of_a_model_the_catalog_lacks_is_unpriced() -> None:
     cat = get_model_catalog()
 
     for provider, model in (("other", "voice"), ("openai", "tts-1")):
         estimate = cat.estimate_tts_usage_cost(provider_id=provider, model_id=model, input_characters=1_000)
         assert estimate.pricing_available is False
         assert estimate.estimated_total == 0
-        assert estimate.reason == "unsupported_tts_provider"
+        assert estimate.reason == "model_not_in_catalog"
+
+
+def test_a_model_priced_by_the_letter_is_counted_by_its_letters() -> None:
+    estimate = get_model_catalog().estimate_tts_usage_cost(
+        provider_id="elevenlabs", model_id="eleven_v4_turbo", input_characters=1_000, input_text_tokens=250)
+    assert estimate.pricing_available and estimate.estimated_total == pytest.approx(0.04)  # $40 a million letters
 
 
 def test_estimate_token_usage_cost_reports_missing_pricing(tmp_path: Path) -> None:
@@ -679,3 +727,25 @@ def test_extra_kinds_must_not_repeat_primary(tmp_path: Path) -> None:
     path.write_text(yaml.safe_dump(doc), encoding="utf-8")
     with pytest.raises(ValueError, match="extra_kinds must not repeat"):
         ModelCatalog.load_from_path(path)
+
+
+def test_a_jobs_recommended_model_is_a_chat_model_of_its_own_provider(tmp_path: Path) -> None:
+    def load(job_model: str) -> ModelCatalog:
+        provider = {"display_name": "P", "hosting": "cloud", "credential_env_keys": [], "metadata_updated_at": "2026-01-01"}
+        doc = {
+            "catalog_version": "1.0.0",
+            "providers": [{"id": "other", **provider}, {"id": "p", **provider, "recommended_job_models": {"memory": job_model}}],
+            "models": [
+                {"id": "other:x", "provider_id": "other", "display_name": "X", "model_kind": "chat"},
+                {"id": "p:y", "provider_id": "p", "display_name": "Y", "model_kind": "chat"},
+                {"id": "p:voice", "provider_id": "p", "display_name": "V", "model_kind": "tts"},
+            ],
+        }
+        path = tmp_path / "jobs.yaml"
+        path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+        return ModelCatalog.load_from_path(path)
+
+    assert load("p:y").list_providers()[1].recommended_job_models == {"memory": "p:y"}
+    for wrong in ("other:x", "p:voice", "p:missing"):
+        with pytest.raises(ValueError, match="not a chat model of its own"):
+            load(wrong)

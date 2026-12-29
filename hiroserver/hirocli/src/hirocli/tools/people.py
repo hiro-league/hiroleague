@@ -9,6 +9,8 @@ for people.
 
 from __future__ import annotations
 
+import base64
+import binascii
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,7 @@ from ..domain.people import (
     set_role_says,
     update_person,
 )
+from ..domain.people_photos import photo_version, remove_photo, set_photo
 from ..domain.workspace import resolve_workspace
 from .base import Tool, ToolParam
 from .rights import OWNER_ONLY
@@ -76,9 +79,21 @@ class PersonResult:
     person: dict[str, Any]
 
 
+def _shown(workspace_path: Path, person: Person) -> PersonResult:
+    """A person as the admin and the CLI see them, with which photo they have ("" = none)."""
+    return PersonResult(person={**person.public(), "photo": photo_version(workspace_path, person.person_id)})
+
+
 @dataclass
 class RoleResult:
     role: dict[str, Any]
+
+
+def _of(workspace_path: Path, person_id: str) -> PersonResult:
+    person = get_person(workspace_path, person_id)
+    if person is None:
+        raise PeopleError("That person isn't in the family list.")
+    return _shown(workspace_path, person)
 
 
 @dataclass
@@ -109,7 +124,7 @@ class PeopleListTool(Tool):
     def execute(self, workspace: str | None = None) -> PeopleListResult:
         workspace_path = _resolve_path(workspace)
         return PeopleListResult(
-            people=[p.public() for p in list_people(workspace_path)],
+            people=[_shown(workspace_path, p).person for p in list_people(workspace_path)],
             roles=[r.model_dump() for r in list_roles(workspace_path)],
         )
 
@@ -132,6 +147,8 @@ class PersonAddTool(Tool):
                                         required=False),
         "hiro_writes_first": ToolParam(bool, "Hiro may write to them first (default: an Owner yes, anyone else no)",
                                        required=False),
+        "replies_with": ToolParam(str, "How Hiro replies to them: same (as they wrote), text, voice, both, random; "
+                                       "'' = as the house's setting says", required=False),
         "workspace": _WORKSPACE,
     }
 
@@ -143,21 +160,22 @@ class PersonAddTool(Tool):
         whatsapp: str | None = None,
         whatsapp_reminders: bool | None = None,
         hiro_writes_first: bool | None = None,
+        replies_with: str | None = None,
         workspace: str | None = None,
     ) -> PersonResult:
         person = add_person(
             _resolve_path(workspace), name=name, role_ids=role_ids, calls_them=calls_them or "", whatsapp=whatsapp or "",
             whatsapp_reminders=True if whatsapp_reminders is None else whatsapp_reminders,
-            hiro_writes_first=hiro_writes_first,
+            hiro_writes_first=hiro_writes_first, replies_with=replies_with or "",
         )
-        return PersonResult(person=person.public())
+        return _shown(_resolve_path(workspace), person)
 
 
 class PersonUpdateTool(Tool):
     surfaces = frozenset({"cli", "http"})
     name = "person_update"
-    description = ("Change a person's name, what Hiro calls them, roles, WhatsApp number, what reaches them there or "
-                   "whether Hiro may write to them first")
+    description = ("Change a person's name, what Hiro calls them, roles, WhatsApp number, what reaches them there, "
+                   "whether Hiro may write to them first, or how Hiro replies to them")
     params = {
         "person": ToolParam(str, "The person: id, name or sign-in name"),
         "name": ToolParam(str, "New name", required=False),
@@ -166,6 +184,8 @@ class PersonUpdateTool(Tool):
         "whatsapp": ToolParam(str, "WhatsApp number with the country code ('' = none)", required=False),
         "whatsapp_reminders": ToolParam(bool, "Hiro's reminders reach them on WhatsApp too", required=False),
         "hiro_writes_first": ToolParam(bool, "Hiro may write to them first", required=False),
+        "replies_with": ToolParam(str, "How Hiro replies to them: same (as they wrote), text, voice, both, random; "
+                                       "'' = as the house's setting says", required=False),
         "workspace": _WORKSPACE,
     }
 
@@ -178,6 +198,7 @@ class PersonUpdateTool(Tool):
         whatsapp: str | None = None,
         whatsapp_reminders: bool | None = None,
         hiro_writes_first: bool | None = None,
+        replies_with: str | None = None,
         workspace: str | None = None,
     ) -> PersonResult:
         workspace_path = _resolve_path(workspace)
@@ -190,8 +211,9 @@ class PersonUpdateTool(Tool):
             whatsapp=whatsapp,
             whatsapp_reminders=whatsapp_reminders,
             hiro_writes_first=hiro_writes_first,
+            replies_with=replies_with,
         )
-        return PersonResult(person=updated.public())
+        return _shown(workspace_path, updated)
 
 
 class PersonRemoveTool(Tool):
@@ -204,6 +226,43 @@ class PersonRemoveTool(Tool):
         workspace_path = _resolve_path(workspace)
         removed = remove_person(workspace_path, find_person(workspace_path, person))
         return RemovedResult(removed=removed.person_id)
+
+
+class PersonPhotoTool(Tool):
+    """The ``hiro`` command and the admin send the photo's bytes: the running core, the workspace's one writer, keeps
+    them."""
+
+    surfaces = frozenset({"cli", "http"})
+    name = "person_photo"
+    description = "Give a person a photo, or a new one (its middle is cut square)"
+    params = {
+        "person": ToolParam(str, "The person: id, name or sign-in name"),
+        "photo_base64": ToolParam(str, "The picture's bytes, base64 (JPG, PNG, WebP or GIF)"),
+        "workspace": _WORKSPACE,
+    }
+
+    def execute(self, person: str, photo_base64: str, workspace: str | None = None) -> PersonResult:
+        workspace_path = _resolve_path(workspace)
+        try:
+            image = base64.b64decode(photo_base64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise PeopleError("The photo didn't arrive whole. Try again.") from exc
+        person_id = find_person(workspace_path, person)
+        set_photo(workspace_path, person_id, image)
+        return _of(workspace_path, person_id)
+
+
+class PersonPhotoRemoveTool(Tool):
+    surfaces = frozenset({"cli", "http"})
+    name = "person_photo_remove"
+    description = "Take a person's photo away"
+    params = {"person": ToolParam(str, "The person: id, name or sign-in name"), "workspace": _WORKSPACE}
+
+    def execute(self, person: str, workspace: str | None = None) -> PersonResult:
+        workspace_path = _resolve_path(workspace)
+        person_id = find_person(workspace_path, person)
+        remove_photo(workspace_path, person_id)
+        return _of(workspace_path, person_id)
 
 
 # ---------------------------------------------------------------------------
@@ -232,7 +291,7 @@ class PersonSignInTool(Tool):
         workspace_path = _resolve_path(workspace)
         updated = give_sign_in(workspace_path, find_person(workspace_path, person), sign_in=sign_in, password=password,
                                sign_out_others=sign_out_others is not False, keep_session=keep_session)
-        return PersonResult(person=updated.public())
+        return _shown(workspace_path, updated)
 
 
 class PersonSignInRemoveTool(Tool):
@@ -245,7 +304,7 @@ class PersonSignInRemoveTool(Tool):
     def execute(self, person: str, workspace: str | None = None) -> PersonResult:
         workspace_path = _resolve_path(workspace)
         updated = clear_sign_in(workspace_path, find_person(workspace_path, person))
-        return PersonResult(person=updated.public())
+        return _shown(workspace_path, updated)
 
 
 class OwnerSignInTool(Tool):
@@ -262,8 +321,9 @@ class OwnerSignInTool(Tool):
     }
 
     def execute(self, name: str, sign_in: str, password: str, workspace: str | None = None) -> PersonResult:
-        updated = owner_sign_in(_resolve_path(workspace), name=name, sign_in=sign_in, password=password)
-        return PersonResult(person=updated.public())
+        workspace_path = _resolve_path(workspace)
+        updated = owner_sign_in(workspace_path, name=name, sign_in=sign_in, password=password)
+        return _shown(workspace_path, updated)
 
 
 def owner_sign_in(workspace_path: Path, *, name: str, sign_in: str, password: str) -> Person:

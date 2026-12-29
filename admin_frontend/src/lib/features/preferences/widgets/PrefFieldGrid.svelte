@@ -10,7 +10,7 @@
    *
    * Model pickers can sit in grid cells too (see the Default models card), so the 2-column layout
    * holds for them like everything else. Genuinely full-bleed controls (prompt editors, the
-   * extraction textarea) still live OUTSIDE this grid as full-width siblings; add a
+   * extraction textarea) still live OUTSIDE this grid as a full-width sibling; add a
    * `md:col-span-full` opt-in on a field if you need an in-grid full-span row.
    */
   import type { Snippet } from 'svelte';

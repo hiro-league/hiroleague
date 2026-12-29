@@ -4,7 +4,8 @@
    * working copy — nothing reaches the page draft. All mutations live here: edit text, and for a
    * library New / Duplicate / Delete / Rename. Save hands the result to the parent (which PATCHes
    * the backend immediately); Cancel / close discards the working copy (with a confirm when dirty).
-   * The page only selects which version opens here — see PromptLibraryField.
+   * The page only selects which version opens here — see PromptLibraryField. With `readOnly` a single text is shown the
+   * same way, only to read (a skill).
    */
   import { untrack } from 'svelte';
   import { Button } from '$kit/components/ui/button/index.js';
@@ -28,11 +29,15 @@
   type Props = {
     open: boolean;
     title: string;
+    /** A line under the title. */
+    description?: string;
     ariaLabel: string;
     editorLabel?: string;
     model: PromptDialogModel;
     /** Persist the working copy; returns true on success (dialog then closes). */
-    onSave: (payload: PromptSavePayload) => Promise<boolean>;
+    onSave?: (payload: PromptSavePayload) => Promise<boolean>;
+    /** Only to read: the text can't be changed, and there is only Close. */
+    readOnly?: boolean;
     /** Close without saving (working copy is dropped). */
     onClose: () => void;
     pending?: boolean;
@@ -41,10 +46,12 @@
   let {
     open,
     title,
+    description,
     ariaLabel,
     editorLabel = 'Prompt editor',
     model,
     onSave,
+    readOnly = false,
     onClose,
     pending = false
   }: Props = $props();
@@ -100,7 +107,7 @@
   // No empties: every editable (non-locked) prompt must have text before Save is allowed.
   const valid = $derived(
     model.kind === 'single'
-      ? draft.value.single.trim().length > 0
+      ? model.mayBeEmpty || draft.value.single.trim().length > 0
       : Object.values(draft.value.dict).every((p) => p.locked || p.prompt.trim().length > 0)
   );
   const canSave = $derived(dirty && valid && !pending);
@@ -158,7 +165,7 @@
   }
 
   async function save() {
-    if (!canSave) return;
+    if (!canSave || !onSave) return;
     const payload: PromptSavePayload =
       model.kind === 'single'
         ? { kind: 'single', value: draft.value.single }
@@ -178,8 +185,9 @@
     class="flex max-h-[88vh] w-[min(1100px,calc(100vw-2rem))] flex-col gap-4 sm:max-w-none"
     showCloseButton={false}
   >
-    <Dialog.Header class="flex flex-row items-center justify-between gap-3 space-y-0">
+    <Dialog.Header>
       <Dialog.Title class="break-words">{title}</Dialog.Title>
+      {#if description}<Dialog.Description>{description}</Dialog.Description>{/if}
     </Dialog.Header>
 
     {#if model.kind === 'library' && selected}
@@ -201,6 +209,7 @@
           {ariaLabel}
           bind:value={draft.value.single}
           defaultValue={model.defaultText}
+          {readOnly}
           minHeightClass="min-h-[max(18rem,52vh)]"
         />
       {:else if selected?.locked}
@@ -249,15 +258,19 @@
     {/if}
 
     <Dialog.Footer class="items-center">
-      {#if !valid}
-        <span class="mr-auto text-xs text-muted-foreground">
-          A prompt can't be empty — use “Restore default” to bring back the built-in text.
-        </span>
+      {#if readOnly}
+        <Button variant="outline" onclick={onClose}>Close</Button>
+      {:else}
+        {#if !valid}
+          <span class="mr-auto text-xs text-muted-foreground">
+            A prompt can't be empty — use “Restore default” to bring back the built-in text.
+          </span>
+        {/if}
+        <Button variant="outline" disabled={pending} onclick={attemptClose}>Cancel</Button>
+        <Button disabled={!canSave} onclick={() => void save()}>
+          {pending ? 'Saving…' : 'Save'}
+        </Button>
       {/if}
-      <Button variant="outline" disabled={pending} onclick={attemptClose}>Cancel</Button>
-      <Button disabled={!canSave} onclick={() => void save()}>
-        {pending ? 'Saving…' : 'Save'}
-      </Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>

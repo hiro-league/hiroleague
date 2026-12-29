@@ -48,7 +48,7 @@ from neonize.aioze.events import (
 )
 from neonize.exc import SendMessageError
 from neonize.proto.waCompanionReg.WAWebProtobufsCompanionReg_pb2 import DeviceProps
-from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, ExtendedTextMessage, Message
+from neonize.proto.waE2E.WAWebProtobufsE2E_pb2 import AudioMessage, ContextInfo, ExtendedTextMessage, Message
 from neonize.utils import Jid2String, JIDToNonAD, build_jid
 from neonize.utils.enum import ChatPresence, ChatPresenceMedia, MediaType, Presence, ReceiptType
 
@@ -124,6 +124,16 @@ class LinkCard:
     picture: bytes = b""
     width: int = 0
     height: int = 0
+
+
+@dataclass(frozen=True)
+class Quote:
+    """An earlier message that Hiro's message quotes, the person's or his own (``by_hiro``): WhatsApp's id of it, and
+    its words, which the phone shows when it no longer has the message."""
+
+    message_id: str
+    words: str
+    by_hiro: bool = False
 
 
 class WhatsAppBridge:
@@ -375,8 +385,8 @@ class WhatsAppBridge:
 
     # -- outbound ----------------------------------------------------------
 
-    async def send_text(self, jid_str: str, text: str) -> None:
-        """Send a plain text message to a WhatsApp chat JID string.
+    async def send_text(self, jid_str: str, text: str) -> str:
+        """Send a plain text message to a WhatsApp chat JID string; WhatsApp's id of it ("" when it isn't known).
 
         A short randomized "typing…" presence is shown first so the reply reads as
         typed by a person rather than fired back instantly by a bot.
@@ -384,27 +394,34 @@ class WhatsAppBridge:
         client = self._client
         if client is None:
             log.warning("⚠️ Cannot send — WhatsApp client not connected")
-            return
+            return ""
         jid = _parse_jid(jid_str)
         # Log the exact target (server tells LID vs phone-number JID) so send
         # failures are diagnosable without guessing which addressing was used.
         log.info(f"⬆️ WhatsApp send target — {jid_str}", server=jid.Server, user=jid.User)
         await self._type_before_send(client, jid)
-        await self._send_with_retry(lambda: client.send_message(jid, text), jid)
+        sent = await self._send_with_retry(lambda: client.send_message(jid, text), jid)
         await self._clear_typing(client, jid)
+        return sent
 
-    async def deliver_text(self, jid_str: str, text: str, card: LinkCard | None = None) -> None:
+    async def deliver_text(self, jid_str: str, text: str, card: LinkCard | None = None,
+                           quote: Quote | None = None) -> str:
         """A reply the core hands over as a call: sent as ``send_text`` sends it, but raises when WhatsApp can't take it
         (Ground B, phase 6: ``send_text`` returned silently while offline, and the reply was counted as sent).
         Raises ``WhatsAppNotConnected`` while offline, and the send's own error when WhatsApp refused it. ``card``: its
-        link's, sent as part of it."""
+        link's, sent as part of it; ``quote``: the message it replies to. Answers WhatsApp's id of it ("" when it isn't
+        known)."""
         client = self.connected_client()
         jid = _parse_jid(jid_str)
         log.info(f"⬆️ WhatsApp send target — {jid_str}", server=jid.Server, user=jid.User)
         await self._type_before_send(client, jid)
         try:
             words = await self._with_card(client, text, card) if card is not None else text
-            await self._send_with_retry(lambda: client.send_message(jid, words), jid)
+            if quote is not None and (shown := await _quoting(client, quote, jid)) is not None:
+                if isinstance(words, str):
+                    words = Message(extendedTextMessage=ExtendedTextMessage(text=words))
+                words.extendedTextMessage.contextInfo.MergeFrom(shown)
+            return await self._send_with_retry(lambda: client.send_message(jid, words), jid)
         finally:
             await self._clear_typing(client, jid)
 
@@ -429,8 +446,8 @@ class WhatsAppBridge:
                     mediaKeyTimestamp=int(time.time()), thumbnailWidth=card.width, thumbnailHeight=card.height))
         return Message(extendedTextMessage=shown)
 
-    async def send_audio(self, jid_str: str, ogg_opus: bytes, *, ptt: bool = True) -> None:
-        """Send a voice note (P7). ``ogg_opus`` must already be OGG/Opus bytes;
+    async def send_audio(self, jid_str: str, ogg_opus: bytes, *, ptt: bool = True) -> str:
+        """Send a voice note (P7); WhatsApp's id of it ("" when it isn't known). ``ogg_opus`` must already be OGG/Opus bytes;
         with ``ptt=True`` WhatsApp renders a native voice-note bubble.
 
         A short "recording…" presence precedes it, mirroring send_text's "typing…",
@@ -439,14 +456,25 @@ class WhatsAppBridge:
         client = self._client
         if client is None:
             log.warning("⚠️ Cannot send voice — WhatsApp client not connected")
-            return
+            return ""
+        return await self._send_voice(client, jid_str, ogg_opus, ptt)
+
+    async def deliver_audio(self, jid_str: str, ogg_opus: bytes, quote: Quote | None = None) -> str:
+        """The voice note of a reply the core hands over as a call: raises ``WhatsAppNotConnected`` while offline, and
+        the send's own error when WhatsApp refused it (as ``deliver_text``)."""
+        return await self._send_voice(self.connected_client(), jid_str, ogg_opus, True, quote)
+
+    async def _send_voice(self, client: NewAClient, jid_str: str, ogg_opus: bytes, ptt: bool,
+                          quote: Quote | None = None) -> str:
         jid = _parse_jid(jid_str)
         log.info(f"⬆️ WhatsApp voice target — {jid_str}", server=jid.Server, user=jid.User, ptt=ptt)
         await self._record_before_send(client, jid)
-        await self._send_with_retry(lambda: self._send_audio_once(client, jid, ogg_opus, ptt), jid)
+        sent = await self._send_with_retry(lambda: self._send_audio_once(client, jid, ogg_opus, ptt, quote), jid)
         await self._clear_typing(client, jid)
+        return sent
 
-    async def _send_audio_once(self, client: NewAClient, jid: Any, ogg_opus: bytes, ptt: bool) -> None:
+    async def _send_audio_once(self, client: NewAClient, jid: Any, ogg_opus: bytes, ptt: bool,
+                               quote: Quote | None) -> Any:
         # neonize's send_audio sets the mimetype from libmagic, which sniffs bare
         # "audio/ogg". WhatsApp *mobile* silently refuses to render a PTT bubble
         # unless the codec is spelled out as "audio/ogg; codecs=opus" (grounded in
@@ -460,7 +488,9 @@ class WhatsAppBridge:
         waveform = await compute_waveform(ogg_opus)
         if waveform:
             message.audioMessage.waveform = waveform
-        await client.send_message(jid, message)
+        if quote is not None and (shown := await _quoting(client, quote, jid)) is not None:
+            message.audioMessage.contextInfo.MergeFrom(shown)
+        return await client.send_message(jid, message)
 
     async def send_document(
         self, jid_str: str, data: bytes, *, filename: str, mimetype: str
@@ -477,6 +507,14 @@ class WhatsAppBridge:
             lambda: client.send_document(jid, data, filename=filename, mimetype=mimetype),
             jid,
         )
+
+    async def react(self, to: str, message_id: str, emoji: str) -> None:
+        """Hiro's emoji on a message the person sent (``message_id``: WhatsApp's own). Raises as ``deliver_text``. No
+        "typing…" before it: a person's reaction shows none."""
+        client = self.connected_client()
+        jid = _parse_jid(to)
+        message = await client.build_reaction(jid, jid, message_id, emoji)
+        await self._send_with_retry(partial(client.send_message, jid, message), jid)
 
     # -- sends for an extension (Phase 4: HomeHiro's messages through the core) --
     #
@@ -500,8 +538,9 @@ class WhatsAppBridge:
         voice_seconds: float = 0,
         waveform: bytes = b"",
         card: LinkCard | None = None,
-    ) -> None:
-        """Send text (with its link's ``card``), a picture (text = caption) or a ready OGG/Opus voice note."""
+    ) -> str:
+        """Send text (with its link's ``card``), a picture (text = caption) or a ready OGG/Opus voice note; WhatsApp's
+        id of it ("" when it isn't known)."""
         client = self.connected_client()
         jid = _parse_jid(to)
         if image:
@@ -517,11 +556,11 @@ class WhatsAppBridge:
         else:
             raise ValueError("nothing to send")
         log.info(f"⬆️ WhatsApp send for an extension — {to} · {kind}", server=jid.Server, user=jid.User)
-        await self._send_with_retry(send, jid)
+        return await self._send_with_retry(send, jid)
 
     async def _send_voice_note_once(
         self, client: NewAClient, jid: Any, ogg_opus: bytes, seconds: float, waveform: bytes
-    ) -> None:
+    ) -> Any:
         # Built by hand rather than with build_audio_message, which shells out to
         # ffprobe for the length (the caller knows it) and computes its own waveform.
         # WhatsApp on phones shows a voice-note bubble only when the codec is spelled
@@ -541,7 +580,7 @@ class WhatsAppBridge:
                 waveform=waveform,
             )
         )
-        await client.send_message(jid, message)
+        return await client.send_message(jid, message)
 
     async def check_numbers(self, numbers: list[str]) -> list[dict[str, Any]]:
         """Which numbers have WhatsApp, and the address to send to."""
@@ -552,15 +591,15 @@ class WhatsAppBridge:
             for a in answers
         ]
 
-    async def _send_with_retry(self, send: Callable[[], Awaitable[Any]], jid: Any) -> None:
+    async def _send_with_retry(self, send: Callable[[], Awaitable[Any]], jid: Any) -> str:
         # whatsmeow resolves the recipient's device list (a "usync" query) on send,
         # and that query can time out transiently. Retry once after a short backoff
         # before giving up, so one flaky query doesn't silently drop the reply.
         # ``send`` is a thunk so text/audio/document share this retry+tolerance path.
+        # Answers WhatsApp's id of the message: a person's reply to it or emoji on it names it by that id.
         for attempt in (1, 2):
             try:
-                await send()
-                return
+                return str(getattr(await send(), "ID", "") or "")
             except DecodeError as exc:
                 # neonize can't parse its own send-return proto, but the message is
                 # dispatched Go-side before the return is read — treat as
@@ -569,7 +608,7 @@ class WhatsAppBridge:
                     "⚠️ WhatsApp send return unparseable (message likely delivered)",
                     error=str(exc),
                 )
-                return
+                return ""
             except SendMessageError as exc:
                 if attempt == 1 and "usync" in str(exc).lower():
                     log.warning(
@@ -580,6 +619,7 @@ class WhatsAppBridge:
                     await asyncio.sleep(1.5)
                     continue
                 raise  # final failure — let the transport surface it
+        return ""
 
     async def _type_before_send(self, client: NewAClient, jid: Any) -> None:
         # Announce "available" once per connection (WhatsApp only relays typing
@@ -868,6 +908,36 @@ def _parse_jid(jid_str: str):
     return build_jid(user, server or "s.whatsapp.net")
 
 
+async def _quoting(client: NewAClient, quote: Quote, chat: Any) -> ContextInfo | None:
+    """What makes a message show an earlier one above it. In a one-to-one chat that one's writer is the chat, or Hiro's
+    own account; None when the account can't be read, which never holds back the message."""
+    try:
+        writer = JIDToNonAD((await client.get_me()).JID) if quote.by_hiro else chat
+    except Exception as exc:
+        log.warning("⚠️ WhatsApp: Hiro's own account can't be read — his message goes without its quote", error=str(exc))
+        return None
+    return ContextInfo(stanzaID=quote.message_id, participant=Jid2String(writer),
+                       quotedMessage=Message(conversation=quote.words))
+
+
+def _quoted_in(message: Message) -> dict[str, str] | None:
+    """The message a person's message quotes, as WhatsApp gives it: its id, who wrote it, and its words ("" for a voice
+    note); None for none."""
+    for kind in ("extendedTextMessage", "audioMessage"):
+        if message.HasField(kind) and (context := getattr(message, kind).contextInfo).stanzaID:
+            quoted = context.quotedMessage
+            words = quoted.conversation or quoted.extendedTextMessage.text or quoted.imageMessage.caption
+            return {"id": context.stanzaID, "writer": context.participant, "words": words or ""}
+    return None
+
+
+def _reaction_in(message: Message) -> dict[str, str] | None:
+    """The emoji a person put on a message ("" when they took it off) and that message's id; None for none."""
+    if not message.HasField("reactionMessage"):
+        return None
+    return {"id": message.reactionMessage.key.ID, "emoji": message.reactionMessage.text or ""}
+
+
 def _sent_at_s(timestamp_ms: int | None) -> int:
     """A message's send time in Unix seconds, from neonize's ``Info.Timestamp``, which is in milliseconds. Read as
     seconds, every message to Hiro failed in the plugin ("year 58902 is out of range", live, Dec 7, 2026)."""
@@ -924,4 +994,6 @@ def _extract_inbound(event: MessageEv) -> dict[str, Any]:
         "is_group": bool(source.IsGroup),
         "text": text or "",
         "has_audio": message.HasField("audioMessage"),
+        "quoted": _quoted_in(message),
+        "reaction": _reaction_in(message),
     }

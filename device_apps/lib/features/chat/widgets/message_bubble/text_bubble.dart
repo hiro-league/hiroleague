@@ -7,16 +7,21 @@ import '../../../../domain/models/message/message_content.dart';
 import 'delivery_indicator.dart';
 import 'link_card_view.dart';
 import 'linked_text.dart';
+import 'message_quote.dart';
 
 class TextBubble extends StatelessWidget {
   const TextBubble({
     super.key,
     required this.message,
     required this.content,
+    this.onQuote,
   });
 
   final Message message;
   final TextContent content;
+
+  /// Goes to the message it quotes.
+  final VoidCallback? onQuote;
 
   @override
   Widget build(BuildContext context) {
@@ -65,6 +70,10 @@ class TextBubble extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 2),
+              ],
+              if (message.replyTo case final quote?) ...[
+                MessageQuote(quote: quote, color: textColor, onTap: onQuote),
+                const SizedBox(height: 6),
               ],
               // Each message in the direction it is written in, starting at
               // its own side of the bubble (Ground B phase 3)

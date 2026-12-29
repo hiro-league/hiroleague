@@ -23,4 +23,14 @@ void main() {
     expect(_links('Run main.py, or a.example'), isEmpty);
     expect(messageParts(''), isEmpty);
   });
+
+  test('the lines with a link, without the one its card shows', () {
+    const words = 'Two songs for you:\n- One: https://a.example/1\n- Two: https://b.example/2.\nEnjoy';
+    expect(
+      linkLines(words),
+      '- One: https://a.example/1\n- Two: https://b.example/2.',
+    );
+    expect(linkLines(words, shown: 'https://a.example/1'), '- Two: https://b.example/2.');
+    expect(linkLines('No link here'), '');
+  });
 }

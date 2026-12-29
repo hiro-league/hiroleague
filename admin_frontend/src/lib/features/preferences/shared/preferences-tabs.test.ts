@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { migrateLegacyPreferenceHash } from './preferences-tabs';
+import type { PrefFieldSpec } from '$lib/features/preferences/widgets/manifest/manifest-types';
+import { migrateLegacyPreferenceHash, PREFERENCE_TAB_REGISTRY } from './preferences-tabs';
 
 describe('migrateLegacyPreferenceHash', () => {
   afterEach(() => {
@@ -52,5 +53,28 @@ describe('migrateLegacyPreferenceHash', () => {
     );
     migrateLegacyPreferenceHash();
     expect(replaceState).toHaveBeenCalledWith(null, '', '/preferences?tab=agent');
+  });
+
+  it('maps the merged Reminders and limits anchor to the features tab', () => {
+    const replaceState = stubLocation(
+      'http://localhost/preferences#preferences-reminders',
+      '#preferences-reminders'
+    );
+    migrateLegacyPreferenceHash();
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/preferences?tab=features');
+  });
+});
+
+describe('the prompts', () => {
+  // The prompts a grid doesn't hold: each would take the card's full width
+  const loose = (specs: PrefFieldSpec[], inGrid = false): string[] =>
+    specs.flatMap((spec) => {
+      if (spec.kind === 'prompt') return inGrid ? [] : [spec.path];
+      if (spec.kind === 'promptLibrary') return inGrid ? [] : [spec.dictPath];
+      return 'fields' in spec ? loose(spec.fields, inGrid || spec.kind === 'grid') : [];
+    });
+
+  it('each take one column, on every tab', () => {
+    expect(PREFERENCE_TAB_REGISTRY.flatMap((tab) => tab.manifest.cards.flatMap((card) => loose(card.body)))).toEqual([]);
   });
 });

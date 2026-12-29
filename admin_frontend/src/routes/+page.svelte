@@ -1,17 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { RefreshCw } from '@lucide/svelte';
-  import { Button } from '$kit/components/ui/button/index.js';
   import PageHeader from '$kit/ui/page-header.svelte';
   import { ADMIN_PAGE_MAX_W } from '$lib/styling/admin-tokens';
   import DashboardPanel from '$lib/features/dashboard/DashboardPanel.svelte';
   import GettingStartedCard from '$lib/features/dashboard/GettingStartedCard.svelte';
   import NeedsAttentionCard from '$lib/features/problems/NeedsAttentionCard.svelte';
   import { can } from '$kit/state/pages';
+  import { poll } from '$kit/state/poll.svelte';
   import { who } from '$kit/state/who.svelte';
   import { adminSession } from '$lib/runtime/admin-session.svelte';
   import { createDashboardController } from '$lib/features/dashboard/state/dashboard-controller.svelte';
   import AppsCard from '$lib/features/apps/AppsCard.svelte';
+  import { LIST_EVERY_MS } from '$lib/state/refresh';
   import WhatsNewDialog from '$lib/features/dashboard/WhatsNewDialog.svelte';
 
   const ctrl = createDashboardController();
@@ -19,16 +19,11 @@
   onMount(() => {
     void ctrl.load();
   });
+  poll(() => ctrl.load({ silent: true }), LIST_EVERY_MS);
 </script>
 
 <section class={ADMIN_PAGE_MAX_W}>
-  <PageHeader title="Dashboard">
-    {#snippet actions()}
-      <Button variant="outline" size="sm" disabled={ctrl.loading} onclick={() => void ctrl.load()}>
-        <RefreshCw size={14} /> Refresh
-      </Button>
-    {/snippet}
-  </PageHeader>
+  <PageHeader title="Dashboard" />
 
   <!-- Laid out by the room the page has (not the window: the menu may be open or not). Wide: the apps with the tiles
        under them, then what needs attention (for those who may open Extensions), then the owner's Getting started at

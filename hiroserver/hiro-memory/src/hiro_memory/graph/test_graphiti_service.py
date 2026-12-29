@@ -62,6 +62,85 @@ async def test_bootstrap_initializes_against_real_kuzu(tmp_path) -> None:
     await svc.close()
 
 
+class _SavingLLM(_StubLLM):
+    """Answers a save's calls with two people and one fact, and keeps every prompt it was sent."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.prompts: list[tuple[str, str]] = []
+
+    async def _generate_response(self, messages, response_model=None, max_tokens=1024, model_size=ModelSize.medium):
+        name = response_model.__name__ if response_model else ""
+        self.prompts.append((name, "\n".join(m.content for m in messages)))
+        return {
+            "ExtractedEntities": {"extracted_entities": [{"name": "Maro", "entity_type_id": 0},
+                                                         {"name": "Judo", "entity_type_id": 0}]},
+            "NodeResolutions": {"entity_resolutions": []},
+            "ExtractedEdges": {"edges": [{"source_entity_name": "Maro", "target_entity_name": "Judo",
+                                          "relation_type": "PRACTISES", "fact": "Maro practises judo"}]},
+            "SummarizedEntities": {"summaries": []},
+            "EdgeDuplicate": {"duplicate_facts": [], "contradicted_facts": []},
+        }.get(name, {})
+
+
+class _FlatEmbedder(EmbedderClient):
+    async def create(self, input_data: typing.Any) -> list[float]:
+        return [1.0] * 1024
+
+    async def create_batch(self, input_data_list: list[str]) -> list[list[float]]:
+        return [[1.0] * 1024 for _ in input_data_list]
+
+
+def _turns(word: str, day: int, count: int) -> str:
+    """A save's text as the chat writes it: ``count`` turns, each a message and its reply."""
+    return "\n".join(f"[2026-01-{day:02d} 09:{n:02d}] Maro: {word}-{n}\n[2026-01-{day:02d} 09:{n:02d}] Hiro (AI): Noted."
+                     for n in range(count))
+
+
+@pytest.mark.asyncio
+async def test_a_memory_save_sends_its_own_turns_once_and_the_turns_just_before_them(tmp_path) -> None:
+    """Fixed: Graphiti added the ten latest saves to a save's big prompts, the one being saved among them, so a save
+    sent its own turns twice and up to nine older saves beside them. With no earlier turn at all, "he" lost who he is.
+    The real Graphiti and Kuzu, a scripted LLM."""
+    from hiro_memory.conversation.graphiti_conversation import GraphitiConversationMemory
+
+    llm = _SavingLLM()
+    svc = GraphitiMemoryService(db_path=graphiti_db_path(tmp_path), llm_client=llm, embedder=_FlatEmbedder())
+    memory = GraphitiConversationMemory(svc)
+
+    async def save(word: str, day: int, count: int, character_id: str = "hiro") -> dict[str, str]:
+        llm.prompts.clear()
+        await memory.add(_turns(word, day, count), user_id=1, run_id="7", character_id=character_id, metadata={
+            "message_id": word, "prerendered": True, "timestamp": f"2026-01-{day:02d}T09:30:00+00:00"})
+        return {name: text for name, text in llm.prompts if name in ("ExtractedEntities", "ExtractedEdges")}
+
+    try:
+        first = await save("judo", 1, 8)
+        await save("chess", 2, 8)
+        await save("rowing", 3, 15)
+        await save("piano", 4, 1)  # a pause closed this one after a single turn
+        await save("aria", 5, 8, character_id="aria")
+        last = await save("swim", 6, 8)
+        again = await save("swim", 6, 8)  # a save tried again finds what its first try wrote
+        for day in range(7, 19):
+            await save(f"day{day}", day, 1)
+        short = await save("late", 19, 1)
+    finally:
+        await svc.close()
+
+    assert set(first) == set(last) == {"ExtractedEntities", "ExtractedEdges"}
+    for text in first.values():
+        assert text.count("judo-0") == 1
+    for text in (*last.values(), *again.values()):
+        before, own = text.split("MESSAGES>", 2)[1], text.split("MESSAGES>", 2)[2]
+        assert (own.count("swim-0"), before.count("swim-0")) == (1, 0)
+        # 8 + 15 + 1 turns, the oldest first
+        assert 0 < before.index("chess-0") < before.index("rowing-0") < before.index("piano-0")
+        assert "judo-0" not in text and "aria-0" not in text  # older turns, and another character's
+    for text in short.values():  # single turns: never more than Graphiti's own ten saves
+        assert [day for day in range(7, 19) if f"day{day}-0" in text] == list(range(9, 19))
+
+
 @pytest.mark.asyncio
 async def test_snapshot_empty_when_no_db(tmp_path) -> None:
     # No graph built → empty, and no DB file created (read must not have side effects).

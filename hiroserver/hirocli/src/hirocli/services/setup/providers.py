@@ -21,6 +21,7 @@ from ...domain import found_keys
 from ...domain.credential_store import CredentialStore
 from ...domain.found_keys import FoundKey
 from ...domain.model_catalog import get_model_catalog
+from ...domain.service_keys import KeyNotKept
 from .core_items import Context
 from .key_check import check_key
 
@@ -98,7 +99,7 @@ def _does_a_job(provider_id: str) -> bool:
     return any(catalog.list_models(provider_id=provider_id, model_kind=kind) for kind in WIZARD_KINDS)
 
 
-def _check(provider_id: str, key: str, base_url: str) -> str | None:
+def _check(provider_id: str, key: str, base_url: str, account_id: str = "") -> str | None:
     """None when the provider takes the key (or answers at the address); else what to do, in words."""
     prov = get_model_catalog().get_provider(provider_id)
     if prov is None:
@@ -113,7 +114,7 @@ def _check(provider_id: str, key: str, base_url: str) -> str | None:
         return None if probed.online else f"{prov.display_name} doesn't answer at {probed.base_url}. Start it, then try again."
     if not key:
         return f"Paste the {prov.display_name} API key."
-    return check_key(provider_id, prov.display_name, key)
+    return check_key(provider_id, prov.display_name, key, account_id)
 
 
 def save(ctx: Context, found: list[str], added: list[Added]) -> ProvidersSaved:
@@ -126,7 +127,7 @@ def save(ctx: Context, found: list[str], added: list[Added]) -> ProvidersSaved:
     for pid in order:
         if pid in by_id:
             a = by_id[pid]
-            fix = _check(pid, a.api_key.strip(), a.base_url.strip())
+            fix = _check(pid, a.api_key.strip(), a.base_url.strip(), a.account_id.strip())
         elif pid in held:
             fix = _check(pid, held[pid], "")
         else:
@@ -137,14 +138,17 @@ def save(ctx: Context, found: list[str], added: list[Added]) -> ProvidersSaved:
         log.info(f"⚠️ AI providers not saved — {len(refused)} of {len(order)} refused", providers=sorted(refused))
         return ProvidersSaved(saved=False, refused=refused)
     for pid in order:
-        if pid in by_id:
-            a = by_id[pid]
-            if a.base_url.strip() and get_model_catalog().get_provider(pid).hosting == "local":
-                store.set_local_endpoint(pid, a.base_url.strip())
+        try:
+            if pid in by_id:
+                a = by_id[pid]
+                if a.base_url.strip() and get_model_catalog().get_provider(pid).hosting == "local":
+                    store.set_local_endpoint(pid, a.base_url.strip())
+                else:
+                    store.set_api_key(pid, a.api_key.strip(), account_id=a.account_id.strip() or None)
             else:
-                store.set_api_key(pid, a.api_key.strip(), account_id=a.account_id.strip() or None)
-        else:
-            store.set_api_key(pid, held[pid])
+                store.set_api_key(pid, held[pid])
+        except KeyNotKept as exc:  # its words are for people; the next one would be refused the same way
+            return ProvidersSaved(saved=False, refused={pid: str(exc)})
     found_keys.drop(ctx.path)  # the picks are kept: the keys found and not picked go
     log.info(f"✅ AI providers saved — {', '.join(order)}", providers=order)
     return ProvidersSaved(saved=True, kept=order)

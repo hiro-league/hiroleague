@@ -57,7 +57,9 @@
 	});
 
 	const characterOptions = $derived(
-		ctl.charactersForFilterDropdown.map((c) => ({ value: c.id, label: c.name || c.id }))
+		ctl.severalCharacters
+			? ctl.charactersForFilterDropdown.map((c) => ({ value: c.id, label: c.name || c.id }))
+			: []
 	);
 </script>
 
@@ -111,7 +113,9 @@
 								<SortHead key="kind" sorter={ctl.sort}>Kind</SortHead>
 								<SortHead key="created" sorter={ctl.sort}>Created</SortHead>
 								<SortHead key="validity" sorter={ctl.sort}>Validity</SortHead>
-								<SortHead key="character" sorter={ctl.sort}>Character</SortHead>
+								{#if ctl.severalCharacters}
+									<SortHead key="character" sorter={ctl.sort}>Character</SortHead>
+								{/if}
 								<SortHead key="memory" sorter={ctl.sort}>Memory</SortHead>
 								<SortHead key="entities" sorter={ctl.sort}>Entities</SortHead>
 								<SortHead key="group" sorter={ctl.sort}>Group</SortHead>
@@ -156,7 +160,9 @@
 											<Badge variant="success">Current</Badge>
 										{/if}
 									</td>
-									<AvatarNameCell photo={memCharacter.photo} name={memCharacter.name} />
+									{#if ctl.severalCharacters}
+										<AvatarNameCell photo={memCharacter.photo} name={memCharacter.name} />
+									{/if}
 									<td class="memories-text-cell">{memoryPrimaryText(row)}</td>
 									<MemoriesEntitiesCell {entities} />
 									<td class="memories-group-cell" title={groupLabel}>{groupLabel || '—'}</td>

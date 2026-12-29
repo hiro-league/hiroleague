@@ -60,7 +60,7 @@ async def test_rewrite_query_node_no_llm(tmp_path: Path, monkeypatch: pytest.Mon
 @pytest.mark.asyncio
 async def test_rewrite_query_node_parse_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakeModel:
-        async def ainvoke(self, _messages):
+        async def ainvoke(self, _messages, config=None):
             return {"parsed": None, "raw": None, "parsing_error": "bad json"}
 
     monkeypatch.setattr(
@@ -78,11 +78,11 @@ async def test_rewrite_query_node_parse_failure(tmp_path: Path, monkeypatch: pyt
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": ["structured_output"]})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.chat_model_for",
+        "hirocli.services.ai_ask.gate.chat_model_for",
         lambda *_a, **_k: _FakeModel(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.with_structured_output_compat",
+        "hirocli.domain.model_factory.with_structured_output_compat",
         lambda model, *_a, **_k: model,
     )
     nodes = _nodes(tmp_path)
@@ -97,7 +97,7 @@ async def test_rewrite_query_node_no_structured_output(
     called: list[bool] = []
 
     class _FakeModel:
-        async def ainvoke(self, _messages):
+        async def ainvoke(self, _messages, config=None):
             called.append(True)
             return {}
 
@@ -116,7 +116,7 @@ async def test_rewrite_query_node_no_structured_output(
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": []})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.chat_model_for",
+        "hirocli.services.ai_ask.gate.chat_model_for",
         lambda *_a, **_k: _FakeModel(),
     )
     nodes = _nodes(tmp_path)
@@ -128,7 +128,7 @@ async def test_rewrite_query_node_no_structured_output(
 @pytest.mark.asyncio
 async def test_rewrite_query_node_call_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     class _BoomModel:
-        async def ainvoke(self, _messages):
+        async def ainvoke(self, _messages, config=None):
             raise RuntimeError("provider down")
 
     monkeypatch.setattr(
@@ -146,11 +146,11 @@ async def test_rewrite_query_node_call_failed(tmp_path: Path, monkeypatch: pytes
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": ["structured_output"]})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.chat_model_for",
+        "hirocli.services.ai_ask.gate.chat_model_for",
         lambda *_a, **_k: _BoomModel(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.with_structured_output_compat",
+        "hirocli.domain.model_factory.with_structured_output_compat",
         lambda model, *_a, **_k: model,
     )
     nodes = _nodes(tmp_path)
@@ -161,7 +161,7 @@ async def test_rewrite_query_node_call_failed(tmp_path: Path, monkeypatch: pytes
 @pytest.mark.asyncio
 async def test_rewrite_query_node_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     class _FakeModel:
-        async def ainvoke(self, _messages):
+        async def ainvoke(self, _messages, config=None):
             return {
                 "parsed": QueryRewrite(
                     standalone_query="hiro assistant",
@@ -187,11 +187,11 @@ async def test_rewrite_query_node_success(tmp_path: Path, monkeypatch: pytest.Mo
         lambda: type("C", (), {"get_model": lambda _s, _m: type("S", (), {"features": ["structured_output"]})()})(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.chat_model_for",
+        "hirocli.services.ai_ask.gate.chat_model_for",
         lambda *_a, **_k: _FakeModel(),
     )
     monkeypatch.setattr(
-        "hirocli.services.knowledge.graph_wiring.with_structured_output_compat",
+        "hirocli.domain.model_factory.with_structured_output_compat",
         lambda model, *_a, **_k: model,
     )
     nodes = _nodes(tmp_path)

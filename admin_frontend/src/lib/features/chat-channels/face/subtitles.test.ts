@@ -45,6 +45,14 @@ describe('subtitlesOf', () => {
     expect(texts('**Sure.** See [the list](http://x) below.\n- milk')).toEqual(['Sure.', 'See the list below.', 'milk']);
   });
 
+  it("leaves a web address out, as the voice does", () => {
+    expect(texts('Here it is:\nhttps://example.com/watch?v=a1\n\nEnjoy it. See www.example.com/menu too.')).toEqual([
+      'Here it is:',
+      'Enjoy it.',
+      'See too.'
+    ]);
+  });
+
   it('keeps each up for its words at a speaking pace, never less than a moment', () => {
     const s = subtitlesOf('Hi. One two three four five six seven eight nine ten.', 80);
     expect(s.map((x) => x.ms)).toEqual([1500, 3300]);

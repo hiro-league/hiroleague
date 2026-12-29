@@ -22,7 +22,7 @@ from hirocli.domain.conversation_channel_photo import (
     read_channel_thumbnail_bytes,
     write_channel_thumbnail_from_file,
 )
-from hirocli.domain.data_store import data_db_path, ensure_data_db
+from hirocli.domain.data_store import chat_user_of, data_db_path, ensure_data_db
 from hirocli.domain.files_resolver import resolve_ref
 from hirocli.domain.message_attachments import attachment_ref
 from hirocli.domain.message_store import (
@@ -31,8 +31,11 @@ from hirocli.domain.message_store import (
     _row_to_dict,
     _sync_history,
 )
+from hirocli.domain.people import list_people
+from hirocli.domain.people_photos import photo_version
+from hirocli.domain.talkers import chat_user_people, owner_person
 from hirocli.domain.workspace import resolve_workspace
-from hirocli.domain.workspace_server_client import post_invoke_sync
+from hirocli.domain.workspace_server_client import CoreRefusal, CoreUnreachable, post_invoke_sync
 from hirocli.services.skills.marks import with_marks
 from hirocli.tools.conversation import (
     ConversationChannelClearMessagesTool,
@@ -50,13 +53,15 @@ _MAX_MESSAGE_PK_RESYNC = 16
 # A chat send waits for the message to be taken in (as the control port's call did)
 _SEND_TIMEOUT_S = 120.0
 
+_ONLY_THE_OWNER = "Only the owner can chat in another workspace from this admin."
+
 _log = Logger.get("ADMIN.CHANNELS")
 
 
-def _send_in_process(server: ServerContext, params: dict[str, Any]) -> dict[str, Any]:
-    """Run ``message_send`` on the core's loop from the admin's worker thread, as the admin's signed-in person: the
+def _in_process(server: ServerContext, name: str, params: dict[str, Any]) -> dict[str, Any]:
+    """Run a chat tool on the core's loop from the admin's worker thread, as the admin's signed-in person: the
     core's own tool, no round trip through its control port (whose check point refuses a named writer)."""
-    tool = server.tool_registry.get("message_send")  # type: ignore[union-attr]  # checked by the caller
+    tool = server.tool_registry.get(name)  # type: ignore[union-attr]  # checked by the caller
     future = asyncio.run_coroutine_threadsafe(tool.execute_async(**params), server.loop)  # type: ignore[attr-defined]
     try:
         result = future.result(timeout=_SEND_TIMEOUT_S)
@@ -64,6 +69,12 @@ def _send_in_process(server: ServerContext, params: dict[str, Any]) -> dict[str,
         future.cancel()
         raise
     return dataclasses.asdict(result)
+
+
+def _is_here(server: ServerContext | None, workspace_path: Path) -> bool:
+    """Whether a workspace is the running core's own."""
+    return (server is not None and server.tool_registry is not None
+            and workspace_path.resolve() == server.workspace_path.resolve())
 
 
 def _external_message_id_in_channel(
@@ -163,7 +174,9 @@ class ChatChannelsService:
         entry, _ = resolve_workspace(workspace_id)
         return Path(entry.path)
 
-    def list_channels(self, workspace_id: str | None) -> Result[list[dict[str, Any]]]:
+    def list_channels(self, workspace_id: str | None, *, person_id: str = "") -> Result[list[dict[str, Any]]]:
+        """Everyone's chats, the last used first; ``mine`` marks those of ``person_id``, the signed-in person ("" with
+        no family list yet: the owner)."""
         if not workspace_id:
             return Result.failure("No workspace selected.")
         try:
@@ -172,9 +185,18 @@ class ChatChannelsService:
             if wp is None:
                 return Result.failure("Workspace path could not be resolved.")
             anchor = min_channel_id(wp)
+            # Each person's own chat is named General: the list says whose each one is
+            whose = chat_user_people(wp, (int(row["user_id"]) for row in out.channels))
+            owner = owner_person(list_people(wp))
+            me = chat_user_of(wp, person_id, owner=owner is not None and owner.person_id == person_id)
             rows: list[dict[str, Any]] = []
             for row in list(out.channels):
                 d = dict(row)
+                person = whose.get(int(d["user_id"]))
+                d["person_id"] = person.person_id if person else ""
+                d["person_name"] = person.name if person else ""
+                d["person_photo"] = photo_version(wp, person.person_id) if person else ""
+                d["mine"] = int(d["user_id"]) == me
                 cid = int(d["id"])
                 d["is_lowest_id_channel"] = anchor is not None and cid == anchor
                 thumb = read_channel_thumbnail_bytes(wp, cid)
@@ -372,9 +394,9 @@ class ChatChannelsService:
         audio_base64: str | None = None,
         audio_mime_type: str | None = None,
         audio_duration_ms: int | None = None,
-        request_voice_reply: bool = False,
         use_knowledge: bool = True,
         disable_tools: bool = False,
+        reply_to: str | None = None,
         person_id: str = "",
         owner: bool = False,
         server: ServerContext | None = None,
@@ -391,10 +413,9 @@ class ChatChannelsService:
         wp = self._workspace_path(workspace_id)
         if wp is None:
             return Result.failure("Workspace path could not be resolved.")
-        here = (server is not None and server.tool_registry is not None
-                and wp.resolve() == server.workspace_path.resolve())
+        here = _is_here(server, wp)
         if not here and not owner:
-            return Result.failure("Only the owner can chat in another workspace from this admin.")
+            return Result.failure(_ONLY_THE_OWNER)
 
         text_ok = bool(text and str(text).strip())
         b64_ok = bool(audio_base64 and str(audio_base64).strip())
@@ -402,13 +423,14 @@ class ChatChannelsService:
             return Result.failure("Provide exactly one of text or audio_base64.")
         params: dict[str, Any] = {
             "channel_id": channel_id,
-            "request_voice_reply": request_voice_reply,
             "use_knowledge": use_knowledge,
             "disable_tools": disable_tools,
             "workspace": workspace_id,
         }
         if here:
             params["person_id"] = person_id
+        if reply_to:
+            params["reply_to"] = reply_to
         if text_ok:
             params["text"] = str(text).strip()
         else:
@@ -423,7 +445,7 @@ class ChatChannelsService:
         started = perf_counter()
         try:
             if here:
-                out = _send_in_process(server, params)  # type: ignore[arg-type]  # here: server is set
+                out = _in_process(server, "message_send", params)  # type: ignore[arg-type]  # here: server is set
             else:
                 out = post_invoke_sync(wp, "message_send", params)
         except Exception as exc:
@@ -444,6 +466,30 @@ class ChatChannelsService:
             elapsed_ms=int((perf_counter() - started) * 1000),
         )
         return Result.success(out)
+
+    def put_emoji(self, workspace_id: str | None, channel_id: int, message_id: str, emoji: str, *, person_id: str = "",
+                  owner: bool = False, server: ServerContext | None = None) -> Result[dict[str, Any]]:
+        """``person_id``'s emoji on a message of their own conversation, "" to take it off: ``message_react``, run as
+        ``send_chat_message`` runs its tool."""
+        wp = self._workspace_path(workspace_id) if workspace_id else None
+        if wp is None:
+            return Result.failure("No workspace selected.")
+        here = _is_here(server, wp)
+        if not here and not owner:
+            return Result.failure(_ONLY_THE_OWNER)
+        params: dict[str, Any] = {"channel_id": channel_id, "message_id": message_id, "emoji": emoji,
+                                  "workspace": workspace_id}
+        try:
+            if here:
+                assert server is not None
+                return Result.success(_in_process(server, "message_react", {**params, "person_id": person_id}))
+            return Result.success(post_invoke_sync(wp, "message_react", params))
+        except (ValueError, CoreRefusal, CoreUnreachable) as exc:  # the tool's own words, or the other core's
+            _log.warning("⚠️ An emoji wasn't put on a message", channel_id=channel_id, error=str(exc))
+            return Result.failure(str(exc))
+        except Exception:
+            _log.error("❌ An emoji couldn't be put on a message", channel_id=channel_id, exc_info=True)
+            return Result.failure("Something went wrong. The emoji wasn't saved.")
 
     def resolve_message_attachment_media(
         self,

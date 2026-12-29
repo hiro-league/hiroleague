@@ -72,11 +72,11 @@ class _Server:
 
 def test_local_servers_lists_each_check(monkeypatch: pytest.MonkeyPatch) -> None:
     class Check:
-        def execute(self, *, provider_id: str, workspace: str) -> _Server:
+        def execute(self, *, provider_id: str, fresh: bool, workspace: str) -> _Server:
             return _Server(provider_id)
 
     monkeypatch.setattr(ai, "LocalServerCheckTool", Check)
-    monkeypatch.setattr(ai, "DISCOVERABLE_LOCAL_PROVIDERS", ("ollama", "lm_studio"))
+    monkeypatch.setattr(ai, "LOCAL_SERVERS", ("ollama", "lm_studio"))
 
     answer = asyncio.run(ai.ai_local_servers(workspace_id="w"))
 
@@ -87,11 +87,11 @@ def test_local_servers_lists_each_check(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_local_servers_failure_is_the_failure_response(monkeypatch: pytest.MonkeyPatch) -> None:
     class Check:
-        def execute(self, *, provider_id: str, workspace: str) -> _Server:
+        def execute(self, *, provider_id: str, fresh: bool, workspace: str) -> _Server:
             raise ValueError("Unknown provider.")
 
     monkeypatch.setattr(ai, "LocalServerCheckTool", Check)
-    monkeypatch.setattr(ai, "DISCOVERABLE_LOCAL_PROVIDERS", ("ollama",))
+    monkeypatch.setattr(ai, "LOCAL_SERVERS", ("ollama",))
 
     answer = asyncio.run(ai.ai_local_servers(workspace_id="w"))
 

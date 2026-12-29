@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * Catalog → Profiles → Uses, the searching part of one source (Hiro, or an extension): its embedding uses and its
-   * reranking uses, each pointed at a profile of that family. The same table as the AI and voice uses. Hiro's four are
+   * Catalog → Profiles → Uses, the searching part of one source (Hiro, or an extension): its embedding,
+   * reranking, decision and transcription uses, each pointed at a profile of that family. The same table as the AI and voice uses. Hiro's own are
    * its preference fields (they replaced the default embedder and reranker and their per-search models); an
    * extension's are the ones it declared. A locked embedder (its data is indexed) keeps its pick.
    */
@@ -17,7 +17,7 @@
   let { source }: { source: string } = $props();
 
   const GRID = 'minmax(200px,1.1fr) minmax(170px,0.9fr) minmax(200px,1fr) minmax(240px,1.4fr)';
-  const GROUPS: { kind: RetrievalKind; title: string; text: string; needs: string }[] = [
+  const GROUPS: { kind: RetrievalKind; title: string; text?: string; needs: string }[] = [
     {
       kind: 'embedding',
       title: 'Embedding',
@@ -30,7 +30,8 @@
       title: 'Decisions',
       text: 'The decision profile that answers. Not set: nothing is decided, and Hiro’s face stays at rest.',
       needs: 'a decision'
-    }
+    },
+    { kind: 'listen', title: 'Transcription', needs: 'text' }
   ];
 
   let busy = $state<string | null>(null);
@@ -48,6 +49,7 @@
     if (!p) {
       if (use.profileId) return { text: `No profile "${use.profileId}": pick another.`, warn: true };
       if (use.kind === 'decision') return { text: 'No profile: no feeling is picked.', warn: use.note === undefined };
+      if (use.kind === 'listen') return { text: "No profile: voice messages aren't heard.", warn: false };
       return use.kind === 'embedding'
         ? { text: "No profile: this search can't index or search.", warn: true }
         : { text: 'No reranker: results keep their search order.', warn: false };
@@ -66,7 +68,7 @@
       <h4 class="font-sans text-base font-semibold text-primary">
         {g.title} <span class="text-sm font-normal text-muted-foreground">· {rows.length} {rows.length === 1 ? 'use' : 'uses'}</span>
       </h4>
-      <p class="text-xs text-muted-foreground">{g.text}</p>
+      {#if g.text}<p class="text-xs text-muted-foreground">{g.text}</p>{/if}
     </div>
     <TableShell layout="grid" minWidth={900} gridColumns={GRID}>
       {#snippet headRow()}

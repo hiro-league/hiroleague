@@ -7,7 +7,7 @@ decomposition; the tool runs the sub-queries concurrently). The loop ends two wa
 - **Exit A (natural stop)** — the model emits a turn with NO tool call; that turn's content IS its
   final answer, so we reuse it (no extra call).
 - **Exit B (budget exhausted)** — the loop hits the turn cap while still searching; there is no
-  answer turn yet, so we run ONE tool-free ``_final_answer_turn`` to compose an answer over the
+  answer turn yet, so we run ONE ``_final_answer_turn``, where no search runs, to compose an answer over the
   full accumulator.
 
 Reduce was removed (2026-06): the agent no longer declares a reduce op. The caller
@@ -27,7 +27,7 @@ from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemM
 from langchain_core.tools import StructuredTool
 
 from hiro_memory.settings import RetrievalAgentLimits
-from hiro_memory.replies import normalize_reply_content
+from hiro_memory.replies import answered_by, normalize_reply_content
 from hiro_memory.conversation.agent.accumulator import AccumulatedItem, Accumulator
 from hiro_memory.conversation.agent.agent_trace import compact_recall_item
 from hiro_memory.conversation.agent.picks import UnreadablePicks, read_picks
@@ -275,9 +275,11 @@ async def _final_answer_turn(
     messages: list[AnyMessage],
     instruction: str = _FINAL_ANSWER_INSTRUCTION,
 ) -> tuple[str, Any]:
-    """Exit B only: ONE tool-free call → a plain final answer over the accumulator. We invoke the
-    tools-UNBOUND model (not ``search_model``) so it cannot search again and is forced to answer —
-    provider-uniform, no structured-output schema needed. Never raises (degrades to empty answer).
+    """Exit B only: ONE more call → a plain final answer over the accumulator. No search runs after it: a search it
+    still asks for is dropped. ``model`` is the search turns' own, its tool still bound, as the chat's last answer
+    (``runtime/agent_graph``): Claude 5.6 answers 400 when the tool list changes while its thinking from the search
+    turns is sent back, and the recall came back empty. Provider-uniform, no structured-output schema needed. Never
+    raises (degrades to empty answer).
 
     Returns ``(answer_text, raw_reply)`` — the raw reply carries ``usage_metadata`` for the ledger."""
     final_messages = [*messages, HumanMessage(content=instruction)]
@@ -286,7 +288,10 @@ async def _final_answer_turn(
     except Exception:
         log.warning("⚠️ retrieval — final answer turn failed; empty answer", exc_info=True)
         return "", None
-    return normalize_reply_content(getattr(reply, "content", "")).strip(), reply
+    answer = normalize_reply_content(getattr(reply, "content", "")).strip()
+    if not answer and getattr(reply, "tool_calls", None):
+        log.warning("⚠️ retrieval — final answer turn asked to search again; empty answer")
+    return answer, reply
 
 
 async def run_retrieval(
@@ -383,6 +388,7 @@ async def run_retrieval(
     # of ALL search turns — so a turns=1 recall could never search and always read as an abstain.
     max_search_turns = limits.max_agent_turns
     search_model = model.bind_tools([lc_tool])
+    ran_on = model_id  # the model that answered last: the recall's row names and prices it
     last_stop: AIMessage | None = None  # exit A: the no-tool stop turn whose content is the answer
 
     for turn in range(1, max_search_turns + 1):
@@ -392,6 +398,7 @@ async def run_retrieval(
         turn_dur_ms = int((time.perf_counter() - t_turn) * 1000)
         # Fold this search turn's tokens in before any coercion (usage rides on the raw reply).
         _accumulate_message_usage(usage_totals, response)
+        ran_on = answered_by(response, model_id)  # a backup's, when one answered
         turn_usage = _message_usage(response)
         if not isinstance(response, AIMessage):
             response = AIMessage(content=normalize_reply_content(response))
@@ -417,6 +424,7 @@ async def run_retrieval(
                 # Real wall-clock of THIS turn's own LLM decision call (the builder widens a search
                 # turn's displayed elapsed to also cover the searches it launched — see the builder).
                 "dur_ms": turn_dur_ms,
+                "model_id": ran_on,
                 # A stop turn's content IS the answer (exit A) — stamp a preview so the
                 # ``memory_recall/turn`` sub-row shows the real answer, not just "stopped".
                 "content_preview": normalize_reply_content(response.content)[:160]
@@ -473,7 +481,7 @@ async def run_retrieval(
     else:
         # Exit B (budget exhausted) or an empty/groundless stop. Degenerate floor first (design §10):
         # if the loop found nothing, run one verbatim search so recall is never worse than the
-        # pre-agentic single-shot baseline; then ONE tool-free answer turn over the accumulator.
+        # pre-agentic single-shot baseline; then ONE answer turn over the accumulator.
         if acc.size() == 0:
             log.warning(
                 "⚠️ retrieval — empty accumulator after loop; running verbatim fallback · q='%s'",
@@ -491,13 +499,14 @@ async def run_retrieval(
         # reads e.g. "4 / 4" instead of "5 / 4".
         t_ans = time.perf_counter()
         answer_text, final_raw = await _final_answer_turn(
-            model=model,
+            model=search_model,
             messages=messages,
             instruction=_FINAL_PICKS_INSTRUCTION if pick_useful else _FINAL_ANSWER_INSTRUCTION,
         )
         final_failed = final_raw is None
         ans_dur_ms = int((time.perf_counter() - t_ans) * 1000)
         _accumulate_message_usage(usage_totals, final_raw)
+        ran_on = answered_by(final_raw, ran_on)
         # Exit-B compose call = its own priced sub-node (memory/recall_answer) under per_step_usage.
         transcript.append(
             {
@@ -508,6 +517,7 @@ async def run_retrieval(
                 "answer_len_chars": len(answer_text),
                 "answer_preview": answer_text[:160],
                 "dur_ms": ans_dur_ms,
+                "model_id": ran_on,
                 **_message_usage(final_raw),
             }
         )
@@ -526,7 +536,7 @@ async def run_retrieval(
     # top recall row always reflects the recall's LLM cost. Under per_step_usage the per-turn/answer
     # sub-rows ALSO show their slice, but they're flushed ``no_fold`` (display-only) so the same
     # tokens aren't double-counted into the run total.
-    _write_recall_usage(model_id=model_id, totals=usage_totals)
+    _write_recall_usage(model_id=ran_on, totals=usage_totals)
     log.info(
         "✅ retrieval — agent · %d/%d turns · searches=%d · answer_chars=%d",
         cumulative_agent_turns,

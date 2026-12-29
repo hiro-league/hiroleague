@@ -41,6 +41,7 @@ from pydantic import BaseModel
 
 from .db import db_path, ensure_db
 from .events import DomainEvent, DomainEventType, get_domain_event_bus
+from .reply_ways import way_words
 
 OWNER_ROLE = "owner"
 KID_ROLE = "kid"  # its id stays when the role is renamed
@@ -84,6 +85,8 @@ class Person(BaseModel):
     # Hiro may write to them first (Hiro Row 1 - Mind B): the owner's switch, person by person. Until the owner
     # chooses, an Owner is on and everyone else is off
     hiro_writes_first: bool = False
+    # How Hiro replies to them: same, text, voice, both or random; "" = as the house does (domain/reply_ways.py)
+    replies_with: str = ""
     role_id: str  # the first of role_ids, in the roles' order
     role_ids: list[str] = []  # every role they hold, in the roles' order (Permissions phase 1)
     sign_in: str | None = None  # the admin sign-in name, None = doesn't use the admin
@@ -141,7 +144,7 @@ def _seed_roles(conn: sqlite3.Connection) -> None:
         raise
 
 
-def _changed(workspace_path: Path, what: str, **payload: Any) -> None:
+def people_changed(workspace_path: Path, what: str, **payload: Any) -> None:
     get_domain_event_bus().publish(
         DomainEvent(type=DomainEventType.PEOPLE_CHANGED, workspace_path=workspace_path, payload={"what": what, **payload})
     )
@@ -204,6 +207,7 @@ def _row_to_person(row: sqlite3.Row, role_ids: list[str]) -> Person:
         whatsapp=row["whatsapp"] or "",
         whatsapp_reminders=bool(row["whatsapp_reminders"]),
         hiro_writes_first=OWNER_ROLE in held if chosen is None else bool(chosen),
+        replies_with=row["replies_with"] or "",
         role_id=row["role_id"],
         # A person written by an older release before ensure_db filled person_roles holds their one role.
         role_ids=held,
@@ -269,7 +273,7 @@ def add_role(workspace_path: Path, name: str) -> Role:
             (role.role_id, role.name, position),
         )
         conn.commit()
-    _changed(workspace_path, "role_added", role_id=role.role_id)
+    people_changed(workspace_path, "role_added", role_id=role.role_id)
     return role
 
 
@@ -288,7 +292,7 @@ def rename_role(workspace_path: Path, role_id: str, name: str) -> Role:
             raise PeopleError(f"There is already a role called {name}.")
         conn.execute("UPDATE roles SET name = ? WHERE role_id = ?", (name, role_id))
         conn.commit()
-    _changed(workspace_path, "role_renamed", role_id=role_id)
+    people_changed(workspace_path, "role_renamed", role_id=role_id)
     return role.model_copy(update={"name": name})
 
 
@@ -302,7 +306,7 @@ def set_role_admin(workspace_path: Path, role_id: str, admin: bool) -> Role:
     with _connect(workspace_path) as conn:
         conn.execute("UPDATE roles SET admin = ? WHERE role_id = ?", (int(bool(admin)), role_id))
         conn.commit()
-    _changed(workspace_path, "role_admin", role_id=role_id)
+    people_changed(workspace_path, "role_admin", role_id=role_id)
     return role.model_copy(update={"admin": bool(admin)})
 
 
@@ -320,7 +324,7 @@ def set_role_says(workspace_path: Path, role_id: str, says: str) -> Role:
     with _connect(workspace_path) as conn:
         conn.execute("UPDATE roles SET says = ? WHERE role_id = ?", (says, role_id))
         conn.commit()
-    _changed(workspace_path, "role_says", role_id=role_id)
+    people_changed(workspace_path, "role_says", role_id=role_id)
     return role.model_copy(update={"says": says})
 
 
@@ -335,7 +339,7 @@ def set_role_rights(workspace_path: Path, role_id: str, extension: str, keys: li
     with _connect(workspace_path) as conn:
         conn.execute("UPDATE roles SET rights = ? WHERE role_id = ?", (json.dumps(rights), role_id))
         conn.commit()
-    _changed(workspace_path, "role_rights", role_id=role_id, extension=extension)
+    people_changed(workspace_path, "role_rights", role_id=role_id, extension=extension)
     return role.model_copy(update={"rights": rights})
 
 
@@ -353,7 +357,7 @@ def drop_source_rights(workspace_path: Path, extension: str) -> dict[str, list[s
             conn.execute("UPDATE roles SET rights = ? WHERE role_id = ?", (json.dumps(rights), role.role_id))
         conn.commit()
     if dropped:
-        _changed(workspace_path, "role_rights", extension=extension)
+        people_changed(workspace_path, "role_rights", extension=extension)
     return dropped
 
 
@@ -375,7 +379,7 @@ def remove_role(workspace_path: Path, role_id: str) -> None:
             raise PeopleError(f"{role.name} is still given to {', '.join(users)}; give them another role first.")
         conn.execute("DELETE FROM roles WHERE role_id = ?", (role_id,))
         conn.commit()
-    _changed(workspace_path, "role_removed", role_id=role_id)
+    people_changed(workspace_path, "role_removed", role_id=role_id)
 
 
 # ---------------------------------------------------------------------------
@@ -428,6 +432,13 @@ def _check_number_free(conn: sqlite3.Connection, number: str, person_id: str | N
         raise PeopleError(f"{row['name']} already has that WhatsApp number.")
 
 
+def _reply_way(way: str) -> str:
+    try:
+        return way_words(way)
+    except ValueError as exc:
+        raise PeopleError(str(exc)) from exc
+
+
 def add_person(
     workspace_path: Path,
     *,
@@ -438,12 +449,14 @@ def add_person(
     whatsapp: str = "",
     whatsapp_reminders: bool = True,
     hiro_writes_first: bool | None = None,
+    replies_with: str = "",
 ) -> Person:
     """A new person with the roles given (``role_ids``), or the one ``role_id`` (an app that knows one role).
     ``hiro_writes_first`` None leaves the owner's switch unchosen: on for an Owner, off for everyone else."""
     name = _clean_name(name)
     calls_them = " ".join((calls_them or "").split())
     number = clean_number(whatsapp)
+    replies_with = _reply_way(replies_with)
     now = _now()
     with _connect(workspace_path) as conn:
         held = _in_role_order(conn, role_ids if role_ids is not None else [role_id])
@@ -455,6 +468,7 @@ def add_person(
             whatsapp=number,
             whatsapp_reminders=whatsapp_reminders,
             hiro_writes_first=OWNER_ROLE in held if hiro_writes_first is None else hiro_writes_first,
+            replies_with=replies_with,
             role_id=held[0],
             role_ids=held,
             created_at=now,
@@ -462,13 +476,13 @@ def add_person(
         )
         conn.execute(
             "INSERT INTO people (person_id, name, calls_them, whatsapp, whatsapp_reminders, hiro_writes_first, "
-            "role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "replies_with, role_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (person.person_id, person.name, person.calls_them, person.whatsapp, int(whatsapp_reminders),
-             None if hiro_writes_first is None else int(hiro_writes_first), person.role_id, now, now),
+             None if hiro_writes_first is None else int(hiro_writes_first), replies_with, person.role_id, now, now),
         )
         _set_roles(conn, person.person_id, held)
         conn.commit()
-    _changed(workspace_path, "person_added", person_id=person.person_id)
+    people_changed(workspace_path, "person_added", person_id=person.person_id)
     return person
 
 
@@ -483,6 +497,7 @@ def update_person(
     whatsapp: str | None = None,
     whatsapp_reminders: bool | None = None,
     hiro_writes_first: bool | None = None,
+    replies_with: str | None = None,
 ) -> Person:
     """Change what is given (None = leave as it is). ``role_ids`` sets every role they hold. ``role_id`` alone (an app
     that knows one role, until phase 5) changes nothing when it is already their first role, and otherwise makes it
@@ -501,6 +516,8 @@ def update_person(
         changes["whatsapp_reminders"] = bool(whatsapp_reminders)
     if hiro_writes_first is not None:
         changes["hiro_writes_first"] = bool(hiro_writes_first)
+    if replies_with is not None:
+        changes["replies_with"] = _reply_way(replies_with)
     wanted = role_ids if role_ids is not None else [role_id] if role_id is not None and role_id != person.role_id else None
     if not changes and wanted is None:
         return person
@@ -518,7 +535,7 @@ def update_person(
         if wanted is not None:
             _set_roles(conn, person_id, held)
         conn.commit()
-    _changed(workspace_path, "person_updated", person_id=person_id)
+    people_changed(workspace_path, "person_updated", person_id=person_id)
     if wanted is None:
         return person.model_copy(update={**changes, "role_id": held[0], "role_ids": held})
     # Their roles changed: a switch the owner never chose follows them, so the person is read as kept
@@ -558,7 +575,10 @@ def remove_person(workspace_path: Path, person_id: str) -> Person:
         conn.execute("DELETE FROM people WHERE person_id = ?", (person_id,))
         conn.commit()
     told(workspace_path, ended, person_id=person_id, what="person_removed")
-    _changed(workspace_path, "person_removed", person_id=person_id)
+    from .people_photos import forget_photo
+
+    forget_photo(workspace_path, person)
+    people_changed(workspace_path, "person_removed", person_id=person_id)
     return person
 
 
@@ -600,7 +620,7 @@ def set_sign_in(workspace_path: Path, person_id: str, *, sign_in: str, password_
 
             end_in(conn, person_id=person_id, keep_session=keep_session)
         conn.commit()
-    _changed(workspace_path, "sign_in_set", person_id=person_id)
+    people_changed(workspace_path, "sign_in_set", person_id=person_id)
     return person.model_copy(update={"sign_in": sign_in})
 
 
@@ -622,7 +642,7 @@ def clear_sign_in(workspace_path: Path, person_id: str) -> Person:
 
         end_in(conn, person_id=person_id)
         conn.commit()
-    _changed(workspace_path, "sign_in_cleared", person_id=person_id)
+    people_changed(workspace_path, "sign_in_cleared", person_id=person_id)
     return person.model_copy(update={"sign_in": None})
 
 

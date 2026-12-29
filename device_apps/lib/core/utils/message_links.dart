@@ -38,3 +38,12 @@ List<MessagePart> messageParts(String text) {
   }
   return parts;
 }
+
+/// The lines of the words that hold a link, for a message heard rather than
+/// read; empty for none. A line whose only link is [shown] already (its card)
+/// is left out.
+String linkLines(String text, {String? shown}) => text
+    .split('\n')
+    .where((line) => messageParts(line).any((p) => p.isLink && p.text != shown))
+    .map((line) => line.trim())
+    .join('\n');

@@ -10,6 +10,8 @@
     path: PreferencePath;
     /** Optional label override; omit to use the field's backend `title` (single source of truth). */
     label?: string;
+    /** The setting is kept as its opposite: the box is checked while it is off. */
+    inverted?: boolean;
     disabled?: boolean;
     class?: string;
     /** Optional override of the schema description (rare card-local copy). */
@@ -22,6 +24,7 @@
     ctrl,
     path,
     label,
+    inverted = false,
     disabled = false,
     class: className = '',
     hint: hintOverride,
@@ -42,7 +45,7 @@
     anchor={path}
     help={field.hint}
     {details}
-    bind:checked={field.value}
+    bind:checked={() => (inverted ? !field.value : field.value), (on) => (field.value = inverted ? !on : on)}
     {disabled}
     class={className}
     onreset={field.canReset ? field.reset : undefined}

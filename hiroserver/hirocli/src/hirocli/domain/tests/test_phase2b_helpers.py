@@ -63,13 +63,14 @@ def test_interactive_credential_provisioning_imports_selected(tmp_path: Path) ->
 
 
 def test_create_stt_service_injects_credential_store_key(tmp_path: Path) -> None:
-    from hirocli.domain.preferences import LLMPreferences
+    from hirocli.domain.preferences import ListenPreferences, ListenProfile, LLMPreferences
     from hirocli.services.stt import create_stt_service
 
     mock_spec = MagicMock()
     mock_spec.provider_id = "openai"
     prefs = WorkspacePreferences(
-        llm=LLMPreferences(default_stt="openai:gpt-4o-transcribe"),
+        listen=ListenPreferences(profiles={"listen": ListenProfile(label="L", model="openai:gpt-4o-transcribe")}),
+        llm=LLMPreferences(listen_profile="listen"),
     )
     mock_store = MagicMock()
     mock_store.get_api_key.return_value = "sk-stt"

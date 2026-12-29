@@ -1,7 +1,7 @@
 import { errorMessage } from '$kit/api/client';
 import { browser } from '$app/environment';
 import { untrack } from 'svelte';
-import { listChatMessages, type ChatHistoryMessage } from '$lib/api/chat-channels';
+import { listChatMessages, type ChatHistoryMessage, type MessageEmojis } from '$lib/api/chat-channels';
 import { createPoller } from '$lib/state/create-poller.svelte';
 import {
   cursorFromMessages,
@@ -17,10 +17,13 @@ import {
 } from '$lib/features/chat-channels/state/chat-channels-poll-config';
 import {
   agentVoiceGeneratingId,
+  answeredByEmoji,
   answersOneOf,
   awaitingCardPks,
+  beingTranscribed,
   optimisticIsSuperseded,
   pollIntervalForStreak,
+  tryingAgain,
   voicesStillPending,
   watchBroke
 } from '$lib/features/chat-channels/state/chat-messages-live';
@@ -161,6 +164,11 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     const waited = awaitingReplyTo;
     if (waited !== null && incoming.some((m) => answersOneOf(m, new Set([waited])))) awaitingReplyTo = null;
     voicePending = voicesStillPending(voicePending, incoming);
+    // Answered with an emoji alone: neither a reply nor its voice comes
+    if (waited !== null && incoming.some((m) => answeredByEmoji(m, waited))) {
+      awaitingReplyTo = null;
+      voicePending = new Set([...voicePending].filter((id) => id !== waited));
+    }
   }
 
   function applyIncoming(incoming: ChatHistoryMessage[]) {
@@ -178,12 +186,14 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     if (tailCursor === null) {
       updateTailCursor();
       if (tailCursor === null) {
-        if (!messages.some((message) => message.message_pk < 0)) return;
+        // No message to read on from: the chat is empty, or couldn't be read. It is read whole until there is one, or
+        // the first words from a phone (and the chat itself, once the server is back) would never show.
         pollTickInFlight = true;
         syncing = true;
         try {
           const payload = await listChatMessages(channelId);
           if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
+          messagesError = null;
           noteRead();
           applyIncoming(payload);
           caughtUp();
@@ -217,9 +227,11 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
       }
 
       if (!liveUpdatesEligible) return;
-      // The recent ones, and those whose link's card is still being made
+      // The recent ones, the one waiting for its answer (an emoji alone lands on it), and those whose link's card is still
+      // being made
       const recent = recentMessagePks(messages, RECENT_RESYNC_K);
-      const messagePks = [...new Set([...recent, ...awaitingCardPks(messages, Date.now())])];
+      const waiting = recentMessagePks(messages.filter((m) => m.id === awaitingReplyTo), 1);
+      const messagePks = [...new Set([...recent, ...waiting, ...awaitingCardPks(messages, Date.now())])];
       if (messagePks.length > 0) {
         const resyncPayload = await listChatMessages(channelId, { messagePks });
         if (getSelectedChannelId() !== rawChannelId || !liveUpdatesEligible) return;
@@ -296,19 +308,24 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     messages = mergeChatHistoryMessages(messages, [message]);
   }
 
+  /** A message's emojis as the core has just answered them. */
+  function setEmojis(id: string, emojis: MessageEmojis) {
+    messages = messages.map((m) => (m.id === id ? { ...m, metadata: { ...m.metadata, emojis } } : m));
+  }
+
   /** The face test's made-up reply (Hiro Row 1 - Body; the dev admin only) arrives as a polled one would. */
   function addLocalReply(message: ChatHistoryMessage) {
     applyIncoming([message]);
   }
 
   /** After a send from this page: its reply is this page's to speak, the typing indicator shows until it comes, and
-   *  (when voice was requested) so does its voice being made. */
-  function markAgentReplyPending(sentId: string, requestVoiceReply: boolean) {
+   *  (when Hiro has a voice) so does its voice being made, unless the reply goes with none. */
+  function markAgentReplyPending(sentId: string, canSpeak: boolean) {
     sentHere = new Set([...sentHere, sentId]);
     awaitingReplyTo = sentId;
     // An earlier one already answered isn't waited for any longer
     const unanswered = [...voicePending].filter((id) => !messages.some((m) => answersOneOf(m, new Set([id]))));
-    voicePending = new Set(requestVoiceReply ? [...unanswered, sentId] : unanswered);
+    voicePending = new Set(canSpeak ? [...unanswered, sentId] : unanswered);
     settle(messages);
   }
 
@@ -338,6 +355,10 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
   }
 
   return {
+    /** The chat shows somewhere: its page or the floating window. */
+    get onScreen(): boolean {
+      return pageMessagesActive || overlayActive;
+    },
     startRuntime,
     dispose,
     setPageMessagesActive,
@@ -350,6 +371,7 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
 
     nextOptimisticPk,
     addOptimisticMessage,
+    setEmojis,
     addLocalReply,
     markAgentReplyPending,
 
@@ -376,8 +398,16 @@ export function createChatMessagesEngine(opts: ChatMessagesEngineOptions) {
     get agentTyping(): boolean {
       return awaitingReplyTo !== null;
     },
+    /** Hiro is asking again for the awaited reply (an answer came back empty, or a model failed). */
+    get agentTryingAgain(): boolean {
+      return tryingAgain(messages, awaitingReplyTo);
+    },
     get agentVoiceGeneratingMessageId(): string | null {
       return agentVoiceGeneratingMessageId;
+    },
+    /** This voice message of a person's is being written down now. */
+    beingTranscribed(message: ChatHistoryMessage): boolean {
+      return beingTranscribed(message, awaitingReplyTo);
     },
     get liveUpdatesPaused(): boolean {
       return liveUpdatesPaused;

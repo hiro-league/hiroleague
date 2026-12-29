@@ -45,6 +45,12 @@ DEFAULT_RESOURCE_REGISTRY: tuple[ResourceSpec, ...] = (
         name="policy",
         on_signals=frozenset({"preferences_saved"}),
     ),
+    # What is wrong with Hiro now, the warning on the owner's phone (problems.py). A limit is the preferences' too. What
+    # changes with no signal (a limit used up, midnight) the phone finds by asking now and then.
+    ResourceSpec(
+        name="problems",
+        on_signals=frozenset({"problems_changed", "ai_limit_close", "preferences_saved"}),
+    ),
     # What the apps keep a copy of (unified communication, phase 4).
     ResourceSpec(name=RESOURCE_PEOPLE, on_signals=frozenset({"people_changed"}), read_by=READ_BY_APPS),
     # The profiles and the uses' picks live in the preferences; the AI profiles' rows also say which providers are set.

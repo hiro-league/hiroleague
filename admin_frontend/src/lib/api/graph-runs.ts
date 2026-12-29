@@ -23,6 +23,7 @@ export type GraphLedgerRow = {
   model: string;
   input_tokens: number | '';
   output_tokens: number | '';
+  /** Input tokens read from what the provider kept of an earlier call; part of `input_tokens`. */
   cached_input_tokens: number | '';
   reasoning_tokens: number | '';
   tts_chars: number | '';
@@ -40,6 +41,9 @@ export type GraphLedgerRow = {
   error_code: string;
   /** The story the row belongs to (W3C TraceId): the id its log lines carry. Blank on rows written before it. */
   story_id: string;
+  /** Input tokens Claude was asked to keep for 5 minutes, and for an hour; part of `input_tokens`. */
+  cache_write_5m_tokens: number | '';
+  cache_write_1h_tokens: number | '';
 };
 
 export type GraphRunsTailResponse = {
@@ -111,6 +115,8 @@ export const GRAPH_RUN_HEADER_FIELDS = [
   'input_preview',
   'output_preview',
   'story_id',
+  'cache_write_5m_tokens',
+  'cache_write_1h_tokens',
   'id'
 ] as const satisfies ReadonlyArray<keyof GraphLedgerRow>;
 
@@ -138,6 +144,8 @@ export const GRAPH_RUN_HEADER_TAB_FIELDS = GRAPH_RUN_HEADER_FIELDS.filter(
     k !== 'input_tokens' &&
     k !== 'output_tokens' &&
     k !== 'cached_input_tokens' &&
+    k !== 'cache_write_5m_tokens' &&
+    k !== 'cache_write_1h_tokens' &&
     k !== 'reasoning_tokens' &&
     k !== 'provider' &&
     k !== 'model' &&

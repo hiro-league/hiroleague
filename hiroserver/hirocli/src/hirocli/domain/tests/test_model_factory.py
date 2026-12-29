@@ -313,6 +313,21 @@ def test_google_thinking_maps_for_the_bundled_gemini_4_models(model: str) -> Non
     assert _google_thinking_kwargs(None, spec) == {}
 
 
+def test_google_thinking_maps_for_the_bundled_helium() -> None:
+    """Helium takes `minimal` as it is, and `off` goes to it, its lowest."""
+    from hirocli.domain.model_catalog import reload_model_catalog
+    from hirocli.domain.model_factory import _google_thinking_kwargs
+
+    spec = reload_model_catalog().get_model("google:gemini-helium")
+    assert spec is not None
+    sent = {level: _google_thinking_kwargs(level, spec) for level in ("off", "minimal", "low")}
+    assert sent == {
+        "off": {"thinking_level": "minimal"},
+        "minimal": {"thinking_level": "minimal"},
+        "low": {"thinking_level": "low"},
+    }
+
+
 def test_google_off_maps_to_lowest_level(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     wid = _registry(monkeypatch, tmp_path)
     _patch_catalog(tmp_path, monkeypatch)
@@ -374,6 +389,26 @@ def test_anthropic_off_uses_model_specific_off_type(
     opus = _anthropic_model(tmp_path, monkeypatch, "anthropic:claude-opus-5-5", thinking="off")
     assert opus.thinking == {"type": "adaptive"}
     assert opus.effort == "low"
+
+
+@pytest.mark.parametrize("model_id", ["anthropic:claude-opus-5-6", "anthropic:claude-sonnet-5-6"])
+@pytest.mark.parametrize(("level", "effort"), [("off", "low"), ("low", "low"), ("high", "high"), (None, None)])
+def test_claude_5_6_is_sent_only_what_it_accepts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, model_id: str, level: str | None, effort: str | None,
+) -> None:
+    """The bundled rows, through to the request: 5.6 answers 400 to thinking "disabled" or "between_tools", to a
+    temperature and to a forced tool choice, so "off" is its lowest effort."""
+    wid = _registry(monkeypatch, tmp_path)
+    store = CredentialStore(tmp_path, wid, _test_secrets={})
+    store.set_api_key("anthropic", "sk-ant-test")
+    model = create_chat_model(
+        model_id, workspace_path=tmp_path, credential_store=store, temperature=0.3, max_tokens=8192, thinking=level,
+    )
+    sent = model._get_request_payload("hi")
+    assert sent["model"] == model_id.split(":")[1] and sent["max_tokens"] == 8192
+    assert sent.get("thinking") in (None, {"type": "adaptive"})
+    assert (sent.get("output_config") or {}).get("effort") == effort
+    assert not {"temperature", "top_p", "top_k", "tool_choice"} & set(sent)
 
 
 def test_anthropic_no_thinking_level_sends_model_defaults(

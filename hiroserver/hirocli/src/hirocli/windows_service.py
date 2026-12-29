@@ -92,7 +92,8 @@ def env_file_content(name: str) -> str:
         restart_command=f"Restart-Service {name}   (in an administrator PowerShell)",
         sections=provider_env_sections(),
         reader_line=f"# Secrets for the HiroLeague service '{name}': the server reads this file each time it starts.",
-        access_line=f"# Only administrators and the service's own account (NT SERVICE\\{name}) can read it. Keep it that way.",
+        access_line=f"# Only administrators and the service's own account (NT SERVICE\\{name}) can read and change it: a key you "
+                    "type in Hiro is saved here.",
     )
 
 

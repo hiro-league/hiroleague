@@ -1,10 +1,10 @@
 """Voice profiles and the uses that point at them (``prefs.voice``, Phase 7b).
 
-A voice profile is a named way to speak: a Gemini speech model from the catalog (``google:…-tts``),
-a voice (Gemini's studio voices, its voice library, or our own designed voices ``voice_…``) and a
-speaking style in plain words. Gemini is the one voice provider: OpenAI's speech models retire on
-January 6, 2027 (a profile on one is moved to Gemini by ``convert_v6``). It is the speech counterpart
-of an AI profile (``models_ai.py``).
+A voice profile is a named way to speak: a speech model from the catalog (``google:…-tts``, ``elevenlabs:eleven_v4``),
+one of its provider's voices, a speaking style in plain words, the prompt the style, the reply's feeling and its action
+go in (``services/voice/style.py``), and the profile that speaks when this one can't (``fallback``). The providers are
+those with a prompt here (``VOICE_PROMPTS``); OpenAI's speech models retire on January 6, 2027 (a profile on one is
+moved to Gemini by ``convert_v6``). It is the speech counterpart of an AI profile (``models_ai.py``).
 
 - ``profiles`` and ``uses`` are edited by the Catalog's Profiles tab (``save_skip``: the Preferences
   page never sends them), like ``ai.profiles`` / ``ai.uses``.
@@ -12,8 +12,10 @@ of an AI profile (``models_ai.py``).
   (HomeHiro's ``home:speak``). A speak request names a use, or a profile directly (an alert's or a
   Speak node's own pick).
 - ``hiro_profile``: the voice Hiro's spoken replies use (Phase 7b step 5), after the character's own.
+- ``replies_with``: how Hiro replies to whoever chose nothing of their own (``domain/reply_ways.py``).
+- ``emoji``: what becomes of a reply's emoji in its voice (``services/voice/spoken.py``).
 - ``clip_cache_mb``: spoken clips are kept on disk (``<workspace>/data/voice-clips``) so the same
-  words in the same voice aren't paid for twice; Preferences → General → Spoken clips. 0 keeps none.
+  words in the same voice aren't paid for twice; Preferences → General → Logs. 0 keeps none.
 
 The speaking itself runs in ``services/voice``.
 """
@@ -21,17 +23,28 @@ The speaking itself runs in ``services/voice``.
 from __future__ import annotations
 
 import re
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_validator, model_validator
 
+from ..reply_ways import SAME, ReplyWay
 from .defaults import daily_limit_field, pref_field
+from .fallbacks import check_fallbacks
 
 VOICE_PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 # No dots: a use key is one segment of a preferences PATCH path ("voice.uses.home:speak").
 # "<extension key>:<use id>"; a publisher's key has one dot (acme.weather:summary), domain/extension_keys.py
 _USE_KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}(?:\.[A-Za-z0-9][A-Za-z0-9_-]{0,63})?:[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
-# The providers whose speech the core speaks (catalog provider ids).
-VOICE_PROVIDERS: tuple[str, ...] = ("google",)
+# The prompt of a profile that has none of its own, by the provider that speaks it (catalog provider ids). With no
+# feeling and no action, the voice is told the style alone.
+VOICE_PROMPTS: dict[str, str] = {
+    "google": "{style}\n\n# Feeling\n{feeling}\n\n# Action\n{action}",
+    # Tags, spoken by no voice; a tag with nothing in it is left out. One the owner adds with words of its own
+    # ("[slow, relaxed pace]") is always there.
+    "elevenlabs": "[{style}]\n[{feeling}, {action}]",
+    "audio_cpp": "({style})",
+}
+VOICE_PROVIDERS: tuple[str, ...] = tuple(VOICE_PROMPTS)
 
 
 class VoiceProfile(BaseModel):
@@ -40,12 +53,17 @@ class VoiceProfile(BaseModel):
     label: str = Field(min_length=1, max_length=80)
     # A catalog speech model, "provider:model" (e.g. google:gemini-3.8-flash-tts).
     model: str
-    # A Gemini voice id ("kore", "ar-eg-advisor-11", "voice_…").
+    # The provider's id for the voice ("kore", "ar-eg-advisor-11", "4LXLPtN8h7vwuOYF8BI7").
     voice: str = Field(min_length=1, max_length=128)
-    # What the voice is called on the page; kept so a designed voice Google dropped still reads by name.
+    # What the voice is called on the page; kept so a voice its provider dropped still reads by name.
     voice_label: str = Field(default="", max_length=128)
-    # Tone, pace, accent, emotion in plain words; never read aloud (Gemini's style).
+    # Tone, pace, accent, emotion in plain words; never read aloud.
     style: str = Field(default="", max_length=2000)
+    # All the voice is told before the words, with places for {style}, {feeling} and {action}. A feeling takes the
+    # style's place; what is empty is left out with its heading or its brackets. Blank = the provider's own.
+    prompt: str = Field(default="", max_length=4000, validate_default=True)
+    # The profile that speaks when this one can't (no letters left, its limit reached, its server off).
+    fallback: str | None = None
     max_cost_day: float = daily_limit_field()
 
     @field_validator("label")
@@ -70,6 +88,17 @@ class VoiceProfile(BaseModel):
         if not voice:
             raise ValueError("a voice profile needs a voice")
         return voice
+
+    @field_validator("prompt")
+    @classmethod
+    def _prompt_or_default(cls, value: str, info: ValidationInfo) -> str:
+        # No model here when it was refused: its own error is the one to show
+        return value if value.strip() else VOICE_PROMPTS.get(str(info.data.get("model", "")).partition(":")[0], "")
+
+    @field_validator("fallback")
+    @classmethod
+    def _blank_fallback_is_none(cls, value: str | None) -> str | None:
+        return (value or "").strip() or None
 
     @property
     def provider(self) -> str:
@@ -108,10 +137,19 @@ class VoicePreferences(BaseModel):
         voice_profile_ref=True,
         default=None,
         title="Hiro's voice",
-        description=(
-            "The voice profile Hiro speaks its voice replies with when the character has no voice "
-            "profile of its own with a key set. Empty = no voice replies."
-        ),
+        description="The voice profile Hiro speaks its voice replies with. Empty = no voice replies.",
+    )
+    # "same" as shipped, so a home that has a voice already keeps being answered as it is; the first voice picked in
+    # setup makes it "random" (services/setup/core_items.py)
+    replies_with: ReplyWay = pref_field(
+        default=SAME,
+        title="Hiro replies with",
+        description="Same as the message, text, voice, both, or random. A person's own choice comes first.",
+    )
+    emoji: Literal["silent", "laugh", "written"] = pref_field(
+        default="written",
+        title="Emojis in voice",
+        description="Silent, one laugh for the laughing ones, or handed to the voice as written.",
     )
     clip_cache_mb: int = pref_field(
         default=200,
@@ -131,6 +169,7 @@ class VoicePreferences(BaseModel):
                 raise ValueError(
                     f"voice profile id {pid!r} must be lowercase letters, digits, '-' or '_' (1–64 characters)"
                 )
+        check_fallbacks(self.profiles, "voice profile")
         for key, pid in self.uses.items():
             if not _USE_KEY.match(key):
                 raise ValueError(f"voice use {key!r} must be '<extension>:<use id>'")

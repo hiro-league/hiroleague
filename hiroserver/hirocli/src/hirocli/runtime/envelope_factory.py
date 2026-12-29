@@ -17,7 +17,9 @@ from hiro_channel_sdk.constants import (
     CONTENT_TYPE_JSON,
     EVENT_DATA_ANSWERING,
     EVENT_DATA_KEPT,
+    EVENT_DATA_EMOJIS,
     EVENT_TYPE_MESSAGE_CONTENT_ADDED,
+    EVENT_TYPE_MESSAGE_EMOJIS,
     EVENT_TYPE_MESSAGE_RECEIVED,
     EVENT_TYPE_RESOURCE_CHANGED,
     EVENT_TYPE_MESSAGE_TRANSCRIBED,
@@ -158,7 +160,19 @@ class EnvelopeFactory:
     @staticmethod
     def content_added_event(conversation_id: int, message_id: str, content: Mapping[str, Any]) -> UnifiedMessage:
         """A ``message.content_added`` event: a piece of content (a link's card) joined a message already sent, as
-        the message's history gives it. It names no device: the send line finds the conversation's person's."""
+        the message's history gives it."""
+        return EnvelopeFactory._for_phones(conversation_id, EVENT_TYPE_MESSAGE_CONTENT_ADDED, message_id, content)
+
+    @staticmethod
+    def emojis_event(conversation_id: int, message_id: str, emojis: Mapping[str, str]) -> UnifiedMessage:
+        """A ``message.emojis`` event: the emojis a message has now."""
+        return EnvelopeFactory._for_phones(conversation_id, EVENT_TYPE_MESSAGE_EMOJIS, message_id,
+                                           {EVENT_DATA_EMOJIS: dict(emojis)})
+
+    @staticmethod
+    def _for_phones(conversation_id: int, event_type: str, message_id: str, data: Mapping[str, Any]) -> UnifiedMessage:
+        """What changed on a message, for its person's phones. It names no device: the send line finds the
+        conversation's person's."""
         return UnifiedMessage(
             message_type=MESSAGE_TYPE_EVENT,
             routing=MessageRouting(
@@ -168,10 +182,10 @@ class EnvelopeFactory:
                 metadata={
                     CHAT_CHANNEL_ID_METADATA_KEY: wire_chat_channel_id(conversation_id),
                     METADATA_LOG_TRAFFIC_CLASS: TRAFFIC_CLASS_OUTBOUND_LIFECYCLE,
-                    METADATA_LOG_TRAFFIC_SUBCLASS: EVENT_TYPE_MESSAGE_CONTENT_ADDED,
+                    METADATA_LOG_TRAFFIC_SUBCLASS: event_type,
                 },
             ),
-            event=EventPayload(type=EVENT_TYPE_MESSAGE_CONTENT_ADDED, ref_id=message_id, data=dict(content)),
+            event=EventPayload(type=event_type, ref_id=message_id, data=dict(data)),
         )
 
     @staticmethod

@@ -20,6 +20,7 @@ from ..domain.onboarding_defaults import (
     DefaultSuggestion,
     apply_suggested_defaults,
     compute_suggested_defaults,
+    recommended_job_models,
     fill_onboarding_defaults,
 )
 from ..domain.preferences import load_preferences
@@ -214,7 +215,9 @@ def run_onboarding_defaults_flow(
                 return []
 
     # Saved through the preferences' one writer: the running core when it runs, so its next save keeps them.
-    applied = preferences_runtime_for(workspace_path).change(lambda draft: apply_suggested_defaults(draft, suggestions))
+    job_models = recommended_job_models(cat, ams)
+    applied = preferences_runtime_for(workspace_path).change(
+        lambda draft: apply_suggested_defaults(draft, suggestions, job_models))
     if applied:
         if not interactive:
             logger.info(

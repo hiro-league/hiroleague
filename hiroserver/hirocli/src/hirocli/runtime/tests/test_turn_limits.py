@@ -65,7 +65,7 @@ def _lines(caplog: pytest.LogCaptureFixture, logger: str, words: str) -> list[lo
 
 
 def _build(tmp_path: Path, model: ScriptedChatModel, *, tools: tuple = (echo_tool,), memory: Any = None,
-           checkpointer: Any = None) -> tuple[Any, RecordingLedgerSink, Any]:
+           checkpointer: Any = None, model_id: str = "fake:model") -> tuple[Any, RecordingLedgerSink, Any]:
     ensure_data_db(tmp_path)
     runtime = WorkspacePreferencesRuntime(tmp_path)
     runtime.update_many({"memory.enabled": memory is not None})
@@ -75,7 +75,7 @@ def _build(tmp_path: Path, model: ScriptedChatModel, *, tools: tuple = (echo_too
     )
     graph = ChatAgentGraph(services)
     compiled = graph.build(
-        ChatGraphConfig(model=model, tools=list(tools), model_id="fake:model", system_prompt="You are Hiro.")
+        ChatGraphConfig(model=model, tools=list(tools), model_id=model_id, system_prompt="You are Hiro.")
     )
     return compiled, sink, graph
 
@@ -99,6 +99,23 @@ def _state(tmp_path: Path, *, cap: int, text: str = "use the echo tool") -> dict
         "routing_metadata": {},
         "messages": [],
     }
+
+
+@pytest.mark.asyncio
+async def test_every_round_of_a_claude_reply_is_sent_the_same_start_marked_to_be_kept(tmp_path: Path) -> None:
+    model = RecordingChatModel(responses=[ai_tool_call("echo_tool", {"text": "1"}), ai_tool_call("echo_tool", {"text": "2"}),
+                                          ai_text("Done.")])
+    claude = "anthropic:claude-sonnet-5-6"
+    compiled, _, _ = _build(tmp_path, model, model_id=claude)
+
+    result = await run_graph(compiled, {**_state(tmp_path, cap=2), "model_id": claude})
+
+    first, second, last = model.sent  # the last one is told no more tools can run
+    character = [{"type": "text", "text": "You are Hiro.", "cache_control": {"type": "ephemeral", "ttl": "5m"}}]
+    assert first[0].content == character
+    assert second[:len(first)] == first and last[:len(second)] == second
+    # The marks are the call's alone: the turn keeps its messages as they were written
+    assert all(isinstance(m.content, str) for m in result.final["messages"])
 
 
 # ---------------------------------------------------------------------------
@@ -138,6 +155,27 @@ async def test_a_turn_that_keeps_calling_tools_ends_at_the_cap_with_a_reply(tmp_
     dropped = _lines(caplog, "AGENT.GRAPH", "Last answer still asked for echo_tool")
     assert len(dropped) == 1 and dropped[0].levelno == logging.WARNING
     assert getattr(dropped[0], ATTRIBUTES)["asked_tools"] == ["echo_tool"]
+
+
+@pytest.mark.asyncio
+async def test_each_call_of_a_turn_only_adds_to_what_the_one_before_was_sent(tmp_path: Path) -> None:
+    """Claude 5.6 refuses a turn whose earlier messages changed since the model thought (a 400), so a round of tools
+    is added after what was sent, the last answer's note included, and nothing before it moves."""
+    thought = [{"type": "thinking", "thinking": "", "signature": "s1"}]
+    first = ai_tool_call("echo_tool", {"text": "1"})
+    model = RecordingChatModel(responses=[
+        first.model_copy(update={"content": thought}), ai_tool_call("echo_tool", {"text": "2"}), ai_text("Done."),
+    ])
+    compiled, _, _ = _build(tmp_path, model)
+
+    await run_graph(compiled, _state(tmp_path, cap=2))
+
+    calls = [[(m.type, m.content) for m in sent] for sent in model.sent]
+    assert len(calls) == 3
+    for before, after in zip(calls, calls[1:], strict=False):
+        assert after[: len(before)] == before and len(after) > len(before)
+    # The thinking goes back exactly as it came
+    assert ("ai", thought) in calls[1] and ("ai", thought) in calls[2]
 
 
 @pytest.mark.asyncio
@@ -193,7 +231,7 @@ class FakeSubscriber:
 
     def begin_run(self, inbound: Any, inbound_pk: int | None) -> None: ...
 
-    def end_run(self, inbound_id: str) -> None: ...
+    async def end_run(self, inbound_id: str) -> None: ...
 
     def tools_of(self, inbound_id: str) -> list[dict[str, Any]]:
         return []
@@ -410,9 +448,10 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     # Ground B: the voice runs after the reply, outside the turn's limit, but its conversation waits no longer than
     # the after-reply limit; the text reply stands and the turn ends completed.
     caplog.set_level(logging.DEBUG, logger="AGENT")
+    from hirocli.domain.preferences import VoiceProfile
     from hirocli.runtime.agent_graph.nodes.tts import TTSNodes
 
-    voice = SimpleNamespace(profile=SimpleNamespace(label="Voice", model="m", provider="p", model_name="m", voice="v"),
+    voice = SimpleNamespace(profile=VoiceProfile(label="Voice", model="google:gemini-3.8-flash-tts", voice="kore"),
                             profile_id="voice-1")
     monkeypatch.setattr(TTSNodes, "_voice_for", lambda self, character_id: voice)
     monkeypatch.setattr("hirocli.services.voice.engine.synthesize", _voice_never_ends)
@@ -423,7 +462,7 @@ async def test_a_slow_voice_reply_runs_after_the_time_limit_and_stops_at_the_aft
     time_limit_s = 3.0
     mgr, subscriber = _manager(tmp_path, monkeypatch, compiled, graph, time_limit_s=time_limit_s)
     asks_voice = _inbound("hi")
-    asks_voice.routing.metadata["request_voice_reply"] = True
+    mgr._current_preferences().voice.replies_with = "voice"
 
     started = asyncio.get_running_loop().time()
     await mgr._handle_inner(asks_voice, inbound_pk=None)
@@ -595,7 +634,9 @@ class EchoingModel(ScriptedChatModel):
     conversation)."""
 
     async def _agenerate(self, messages: Any, stop: Any = None, run_manager: Any = None, **kwargs: Any) -> ChatResult:
+        # The person's words alone: the message holds the reply's form too, and an echo of that would be read as one
         asked = next(str(m.content) for m in reversed(messages) if isinstance(m, HumanMessage))
+        asked = asked.split("## Last User Message\n\n")[-1].split("\n\n## ")[0]
         if "slow" in asked:
             await asyncio.sleep(3)
         return ChatResult(generations=[ChatGeneration(message=ai_text(f"re: {asked}"))])

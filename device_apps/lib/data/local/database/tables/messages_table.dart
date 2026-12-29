@@ -27,6 +27,12 @@ class Messages extends Table {
   /// Audio: {"duration_ms": int, "mime_type": str, "local_path": str?}
   TextColumn get metadata => text().nullable()();
 
+  /// The earlier message this one replies to, as JSON (`QuotedMessage`).
+  TextColumn get replyTo => text().nullable()();
+
+  /// The emojis on it, as JSON (`MessageEmojis`).
+  TextColumn get emojis => text().nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 }

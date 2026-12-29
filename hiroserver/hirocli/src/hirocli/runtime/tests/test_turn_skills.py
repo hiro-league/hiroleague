@@ -351,6 +351,8 @@ def test_a_replys_skills_that_cant_be_kept_are_an_error_line_and_the_turn_goes_o
 
 LEADS = ("- **Michel leads:** when Michel asks something or chooses what to talk about, that is what matters to Michel "
          "now: reply to it.")
+# The rule after it, whose words test_prompts.py pins
+EMOJI_RULE = "- **An emoji on Michel's message:** "
 CARRIES_ON = ("- **A skill in use carries on:** About you is in use in this conversation: you read it earlier, and its "
               "text is in the conversation. Keep going with it the way its text says. A skill's stretch ends when you "
               "stop following it: Michel has lost interest in it, it was interrupted before it was finished, it has "
@@ -360,11 +362,11 @@ LEFT_IT = skill_uses.Leave("lost_interest", "Asked about his work, his weekends 
 
 
 def test_a_reply_names_the_skill_in_use_under_replying_and_a_reply_with_none_loaded_doesnt(house: Path) -> None:
-    """Michel's words (the real-AI test's phase 3): the rule closes "## Replying", after "Michel leads"."""
+    """Michel's words (the real-AI test's phase 3): the rule closes "## Replying"."""
     user_id, conversation_id = _michel(house)
     _says(house, conversation_id, "m-1")
     before = _shown(house, user_id, conversation_id, "m-1", name="Michel")["turn_context"]
-    assert f"{LEADS}\n\n## Manners" in before and "A skill in use" not in before
+    assert f"{LEADS}\n{EMOJI_RULE}" in before and "A skill in use" not in before
 
     _says(house, conversation_id, "m-2", _read("About you"), marked=("about_you",))
     _says(house, conversation_id, "m-3")
@@ -372,7 +374,8 @@ def test_a_reply_names_the_skill_in_use_under_replying_and_a_reply_with_none_loa
     assert shown["skills_loaded"] == ["about_you"]
     replying = shown["turn_context"].split("## Replying\n\n")[1].split("\n\n## Manners")[0]
     clock, rules = replying.split("\n\n")
-    assert clock.startswith("Now (the house's time): ") and rules == f"{LEADS}\n{CARRIES_ON}"
+    assert clock.startswith("Now (the house's time): ") and rules.startswith(f"{LEADS}\n{EMOJI_RULE}")
+    assert rules.endswith(f"\n{CARRIES_ON}") and rules.count("\n") == 2
     assert shown["turn_context"].count("A skill in use") == 1 and "A skill in use" not in shown["turn_context_after"]
 
 

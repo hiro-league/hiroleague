@@ -5,11 +5,12 @@ import { setDevicePerson } from '$lib/api/devices';
 import { KeyedAction } from '$kit/state/keyed-action.svelte';
 import { Resource } from '$kit/state/resource.svelte';
 import type { PickOption } from '$kit/ui/pick';
+import { LIST_EVERY_MS } from '$lib/state/refresh';
 import { adminSession } from '$lib/runtime/admin-session.svelte';
 import { ownerOf, personOptions } from '../shared/device-people';
 
 export class DeviceOwners {
-  readonly #people = new Resource(listPeople);
+  readonly #people = new Resource(listPeople, { every: LIST_EVERY_MS });
   #pairFor = $state('');
   /** Saving a device's person: one run per device, then the list read again. */
   readonly assign: KeyedAction;

@@ -37,14 +37,6 @@ class ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
     final cid = channel?.characterId;
     final photoBytes = cid != null ? photoMap[cid] : null;
 
-    final voiceReplyEnabled = ref.watch(
-      channelVoiceReplyEnabledProvider(channelId),
-    );
-    final channelCapabilities =
-        ref.watch(channelCapabilitiesProvider(channelId));
-    final voiceRepliesAvailable =
-        channelCapabilities?.output.voice ?? true;
-
     final cs = Theme.of(context).colorScheme;
     final (dotColor, connectionTooltip) = _connectionIndicator(gatewayState);
 
@@ -105,47 +97,14 @@ class ChatAppBar extends ConsumerWidget implements PreferredSizeWidget {
                               builder: (context, constraints) {
                                 const gap = 8.0;
                                 const dotSize = 10.0;
-                                const replyIconSize = 16.0;
-                                const replyLeadingGap = 4.0;
-                                final replyIconSlot =
-                                    replyIconSize + replyLeadingGap;
                                 final maxLabelWidth =
-                                    (constraints.maxWidth -
-                                            gap -
-                                            dotSize -
-                                            replyIconSlot)
+                                    (constraints.maxWidth - gap - dotSize)
                                         .clamp(0.0, double.infinity);
-                                final showVoiceHint =
-                                    voiceRepliesAvailable && voiceReplyEnabled;
-                                final replyIconColor = !voiceRepliesAvailable
-                                    ? cs.onSurface.withValues(alpha: 0.45)
-                                    : (voiceReplyEnabled
-                                          ? cs.primary
-                                          : cs.onSurfaceVariant);
-                                final replyTooltip =
-                                    !voiceRepliesAvailable
-                                        ? AppStrings.voiceRepliesUnavailable
-                                        : (showVoiceHint
-                                              ? AppStrings.voiceRepliesTitle
-                                              : AppStrings
-                                                  .textRepliesModeTooltip);
 
                                 return Row(
                                   mainAxisSize: MainAxisSize.min,
                                   crossAxisAlignment: CrossAxisAlignment.center,
                                   children: [
-                                    Tooltip(
-                                      message: replyTooltip,
-                                      child: Icon(
-                                        showVoiceHint
-                                            ? Icons
-                                                  .record_voice_over_rounded
-                                            : Icons.text_fields_rounded,
-                                        size: replyIconSize,
-                                        color: replyIconColor,
-                                      ),
-                                    ),
-                                    SizedBox(width: replyLeadingGap),
                                     ConstrainedBox(
                                       constraints: BoxConstraints(
                                         maxWidth: maxLabelWidth,

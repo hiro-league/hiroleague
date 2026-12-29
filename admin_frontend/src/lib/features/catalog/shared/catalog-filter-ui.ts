@@ -24,16 +24,16 @@ export type AvailabilityFilterId = (typeof AVAILABILITY_FILTER_IDS)[number];
 
 export const MODEL_KIND_FILTER_UI: Record<
   ModelKindFilterId,
-  { Icon: typeof MessageSquare; title: string }
+  { Icon: typeof MessageSquare; title: string; /** For a small space. */ short: string }
 > = {
-  chat: { Icon: MessageSquare, title: 'Chat' },
-  tts: { Icon: Volume2, title: 'Text-to-speech (TTS)' },
-  stt: { Icon: Mic, title: 'Speech-to-text (STT)' },
-  embedding: { Icon: Layers, title: 'Embedding' },
-  image_gen: { Icon: ImageIcon, title: 'Image generation' },
-  rerank: { Icon: ArrowDownWideNarrow, title: 'Reranker' },
+  chat: { Icon: MessageSquare, title: 'Chat', short: 'Chat' },
+  tts: { Icon: Volume2, title: 'Text-to-speech (TTS)', short: 'Voice' },
+  stt: { Icon: Mic, title: 'Speech-to-text (STT)', short: 'Transcription' },
+  embedding: { Icon: Layers, title: 'Embedding', short: 'Embedding' },
+  image_gen: { Icon: ImageIcon, title: 'Image generation', short: 'Image' },
+  rerank: { Icon: ArrowDownWideNarrow, title: 'Reranker', short: 'Reranker' },
   // Hiro Row 1 - Body: a choice or a score with a probability for every option (the feeling picker)
-  decision: { Icon: Split, title: 'Decision' }
+  decision: { Icon: Split, title: 'Decision', short: 'Decision' }
 };
 
 export const HOSTING_FILTER_UI: Record<
@@ -72,7 +72,7 @@ export function modelKindUiForRow(kind: string) {
   if (k in MODEL_KIND_FILTER_UI) {
     return MODEL_KIND_FILTER_UI[k];
   }
-  return { Icon: Box, title: kind };
+  return { Icon: Box, title: kind, short: kind };
 }
 
 /** Distinct kinds for this row (primary first, then extras), in catalog kind order. */
@@ -94,13 +94,6 @@ export function catalogKindsTitle(model: CatalogModelRow): string {
   return allCatalogKinds(model)
     .map((k) => modelKindUiForRow(k).title)
     .join(' · ');
-}
-
-/** Compact text label for a provider's supported kinds (Providers table Kinds column).
- *  `image_gen` is shortened to `image` to match the former active-provider label style. */
-export function formatProviderKindsLabel(kinds: string[]): string {
-  if (!kinds.length) return '-';
-  return kinds.map((k) => (k === 'image_gen' ? 'image' : k)).join(', ');
 }
 
 export function catalogHostingUiForRow(hosting: string | null | undefined) {

@@ -1,4 +1,5 @@
-"""Per-workspace provider credentials: OS keyring for secrets, ``credentials/credentials_index.json`` for metadata."""
+"""Per-workspace provider credentials: OS keyring for secrets (a service's: its secrets file, ``service_keys``),
+``credentials/credentials_index.json`` for metadata."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from hiro_commons.log import Logger
 from keyring.errors import PasswordDeleteError
 from pydantic import BaseModel, Field
 
+from . import service_keys
 from .model_catalog import get_model_catalog
 from .workspace_layout import credentials_index_path, move_credentials
 
@@ -85,7 +87,10 @@ class ProviderMetadata(BaseModel):
     # Non-secret vendor account identifier (e.g. Cloudflare account id, part of the REST
     # URL). Secrets stay in the keyring; this is metadata only.
     account_id: str | None = None
+    # What its provider last said of the saved key: when it took it, or when it refused it (one or the other). A new
+    # key starts with neither, unless it was checked on its way in.
     verified_at: str | None = None
+    refused_at: str | None = None
     token_expires_at: str | None = None
     oauth_scopes: list[str] | None = None
 
@@ -110,7 +115,8 @@ class ProviderCredential:
 
 
 class CredentialStore:
-    """Secrets in OS keyring; non-secret state in ``<workspace>/credentials/credentials_index.json``."""
+    """Secrets in the OS keyring, or in the service's secrets file when Hiro runs as a service (``service_keys``);
+    non-secret state in ``<workspace>/credentials/credentials_index.json``."""
 
     def __init__(
         self,
@@ -149,12 +155,13 @@ class CredentialStore:
             logger.error(f"❌ Credentials index unreadable — {broken}")
             raise broken from exc
 
-    def _save_doc(self) -> None:
+    def _save_doc(self, *, keys_changed: bool = True) -> None:
         # Saved safely: a new file swapped in, the previous one kept (hiro_commons.files). No secret is in it.
         path = self.providers_file()
         files.write_text(path, self._doc.model_dump_json(indent=2))
         self._providers_mtime_ns = _providers_file_mtime_ns(path)
-        _publish_providers_changed(self._workspace_path, reason="credential_store_save")
+        if keys_changed:
+            _publish_providers_changed(self._workspace_path, reason="credential_store_save")
 
     def _ensure_doc_current(self) -> None:
         """Reload the credentials index when another process/store instance wrote it."""
@@ -181,6 +188,10 @@ class CredentialStore:
         if self._test_secrets is not None:
             self._test_secrets[(svc, KEYRING_USERNAME)] = secret
             return
+        if (path := service_keys.secrets_file()) is not None:
+            # A fix: a service's keyring takes any key and keeps none, so a key typed in the admin was lost
+            service_keys.keep(path, get_model_catalog().get_provider(provider_id).credential_env_keys, secret)
+            return
         keyring.set_password(svc, KEYRING_USERNAME, secret)
 
     def _get_password(self, provider_id: str) -> str | None:
@@ -202,6 +213,11 @@ class CredentialStore:
         if self._test_secrets is not None:
             self._test_secrets.pop((svc, KEYRING_USERNAME), None)
             return
+        if (path := service_keys.secrets_file()) is not None:
+            prov = get_model_catalog().get_provider(provider_id)
+            if prov is not None and prov.credential_env_keys:
+                service_keys.forget(path, prov.credential_env_keys)
+            return
         try:
             keyring.delete_password(svc, KEYRING_USERNAME)
         except PasswordDeleteError:
@@ -213,7 +229,8 @@ class CredentialStore:
                 error=str(exc),
             )
 
-    def _api_key_from_env(self, provider_id: str) -> str | None:
+    def api_key_from_env(self, provider_id: str) -> str | None:
+        """The key this process's environment holds for a provider, whether or not it was added here."""
         cat = get_model_catalog()
         prov = cat.get_provider(provider_id)
         if prov is None:
@@ -241,7 +258,9 @@ class CredentialStore:
         api_key: str,
         *,
         account_id: str | None = None,
+        works: bool = False,
     ) -> None:
+        """Keep a provider's key, in place of the one it had. `works`: its provider has just taken it."""
         cat = get_model_catalog()
         prov = cat.get_provider(provider_id)
         if prov is None:
@@ -260,6 +279,8 @@ class CredentialStore:
         now = _utc_now_iso()
         try:
             self._set_password(provider_id, api_key)
+        except service_keys.KeyNotKept:
+            raise  # logged where it failed
         except Exception as exc:
             logger.error(
                 "❌ Could not store API key in keyring — HiroServer · provider\n"
@@ -268,9 +289,9 @@ class CredentialStore:
                 error=str(exc),
                 exc_info=True,
             )
-            raise RuntimeError(
-                "Keyring is not available or refused to store the secret. "
-                "Set the provider's API key in your environment instead, or fix the OS keyring."
+            raise service_keys.KeyNotKept(
+                "This computer's password store couldn't keep the key. Set it in the environment instead, or fix the "
+                "password store."
             ) from exc
 
         existing = self._meta_for(provider_id)
@@ -282,6 +303,7 @@ class CredentialStore:
                     created_at=now,
                     updated_at=now,
                     account_id=normalized_account,
+                    verified_at=now if works else None,
                 )
             )
         else:
@@ -291,7 +313,19 @@ class CredentialStore:
             # Re-adding a key without an account id keeps the stored one (no silent unset).
             if normalized_account is not None:
                 existing.account_id = normalized_account
+            existing.verified_at = now if works else None
+            existing.refused_at = None
         self._save_doc()
+
+    def note_key_check(self, provider_id: str, api_key: str, *, works: bool) -> None:
+        """What the provider said of its saved key. Nothing is kept when the key was replaced or removed meanwhile, and
+        nobody is told the providers changed: the key is the same."""
+        meta = self._meta_for(provider_id)
+        if meta is None or self.get_api_key(provider_id) != api_key:
+            return
+        now = _utc_now_iso()
+        meta.verified_at, meta.refused_at = (now, None) if works else (None, now)
+        self._save_doc(keys_changed=False)
 
     def set_local_endpoint(self, provider_id: str, base_url: str) -> None:
         cat = get_model_catalog()
@@ -355,7 +389,12 @@ class CredentialStore:
     def remove(self, provider_id: str) -> bool:
         meta = self._meta_for(provider_id)
         if meta is None:
-            return False
+            # A key somebody wrote in the service's file, never added here: it goes too
+            if service_keys.secrets_file() is None or self.api_key_from_env(provider_id) is None:
+                return False
+            self._delete_password(provider_id)
+            _publish_providers_changed(self._workspace_path, reason="credential_store_remove")
+            return True
         if meta.auth_method == "api_key":
             self._delete_password(provider_id)
         self._doc.providers = [p for p in self._doc.providers if p.provider_id != provider_id]
@@ -423,7 +462,7 @@ class CredentialStore:
         key = self._get_password(provider_id)
         if key:
             return key
-        return self._api_key_from_env(provider_id)
+        return self.api_key_from_env(provider_id)
 
     def get_account_id(self, provider_id: str) -> str | None:
         """Non-secret vendor account id: credentials index metadata, else catalog env fallback."""

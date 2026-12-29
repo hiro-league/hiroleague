@@ -141,11 +141,16 @@ export const KNOWLEDGE_MANIFEST: PrefTabManifest = {
               ]
             },
             {
-              kind: 'prompt',
-              path: 'knowledge.rewrite.prompt',
-              hint: 'Sent as the system prompt for the rewrite call. Keep the instruction to copy proper nouns and identifiers verbatim so the BM25 keyword branch keeps its exact-match signal.',
-              ariaLabel: 'Knowledge query rewrite prompt (markdown)',
-              editorLabel: 'Rewrite prompt editor'
+              kind: 'grid',
+              fields: [
+                {
+                  kind: 'prompt',
+                  path: 'knowledge.rewrite.prompt',
+                  hint: 'Sent as the system prompt for the rewrite call. Keep the instruction to copy proper nouns and identifiers verbatim so the BM25 keyword branch keeps its exact-match signal.',
+                  ariaLabel: 'Knowledge query rewrite prompt (markdown)',
+                  editorLabel: 'Rewrite prompt editor'
+                }
+              ]
             }
           ]
         },

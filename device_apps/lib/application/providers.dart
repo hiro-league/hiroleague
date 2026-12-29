@@ -9,4 +9,5 @@ export 'policy/policy_notifier.dart';
 export 'channels/channels_notifier.dart';
 export 'messages/messages_provider.dart';
 export 'messages/message_send_notifier.dart';
+export 'messages/replying_notifier.dart';
 export 'messages/recording_notifier.dart';

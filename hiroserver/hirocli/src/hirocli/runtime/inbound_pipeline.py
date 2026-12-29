@@ -37,6 +37,7 @@ from hiro_commons.constants.domain import MANDATORY_CHANNEL_NAME
 from hiro_commons.log import Logger, log_scope
 from hiro_commons.sqlite import busy
 
+from ..domain.message_marks import REPLY_TO_KEY, answered_to
 from ..domain.message_store import persist_inbound
 from .chat_writer import PERSON_ID_METADATA_KEY, NotAllowed, conversation_for, stamp, writer_of
 from . import never_ran
@@ -81,7 +82,25 @@ def _admit(workspace_path: Path, msg: UnifiedMessage, person_id: str | None) -> 
     if msg.message_type != MESSAGE_TYPE_MESSAGE:
         return
     writer = writer_of(workspace_path, msg, person_id=person_id)
-    stamp(msg, writer, conversation_for(workspace_path, msg, writer))
+    conversation = conversation_for(workspace_path, msg, writer)
+    stamp(msg, writer, conversation)
+    _read_reply_to(workspace_path, msg, int(conversation.id))
+
+
+def _read_reply_to(workspace_path: Path, msg: UnifiedMessage, conversation_id: int) -> None:
+    """The message this one replies to, written on it as the conversation has it, over what its sender gave: nobody
+    quotes a message of another conversation, or words nobody wrote in this one. One WhatsApp quotes that the
+    conversation doesn't hold (from before Hiro) keeps WhatsApp's own copy of its words."""
+    given = msg.routing.metadata.pop(REPLY_TO_KEY, None)
+    if not given:
+        return
+    to = answered_to(workspace_path, conversation_id, given,
+                     channel_words=msg.routing.channel != MANDATORY_CHANNEL_NAME)
+    if to is None:
+        log.info(f"{LOG_IN} The message it replies to isn't in the conversation — kept with no quote",
+                 msg_id=msg.routing.id, channel=msg.routing.channel)
+        return
+    msg.routing.metadata[REPLY_TO_KEY] = to
 
 
 def _hands_again(msg: UnifiedMessage) -> bool:

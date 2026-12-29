@@ -14,6 +14,7 @@ import {
   Brain,
   ChartColumn,
   Clock,
+  Cloud,
   Columns3,
   Cpu,
   Database,
@@ -33,6 +34,7 @@ import {
   MessageCircleQuestionMark,
   MessageSquare,
   MessagesSquare,
+  Mic,
   Palette,
   Plug,
   Puzzle,
@@ -44,17 +46,19 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  ToggleRight,
   Split,
   User,
   UserRound,
   Users,
   Waypoints,
   Workflow,
+  Wrench,
   Zap
 } from '@lucide/svelte';
 import { can } from '$kit/state/pages';
 import { isFeatureOn } from '$lib/shell/feature-switches.svelte';
-import { navItems, type NavTab } from '$lib/shell/nav';
+import { navItems, tabIds, type NavItem, type NavTab } from '$lib/shell/nav';
 
 // nav.ts names its icons in words (it is read by tests and other tools); here they become pictures.
 const ICONS: Record<string, Component> = {
@@ -67,6 +71,7 @@ const ICONS: Record<string, Component> = {
   brain: Brain,
   chart: ChartColumn,
   clock: Clock,
+  cloud: Cloud,
   columns: Columns3,
   cpu: Cpu,
   database: Database,
@@ -83,6 +88,7 @@ const ICONS: Record<string, Component> = {
   list: List,
   message: MessageSquare,
   messages: MessagesSquare,
+  mic: Mic,
   page: FileText,
   palette: Palette,
   person: UserRound,
@@ -105,6 +111,8 @@ const ICONS: Record<string, Component> = {
   voice: AudioLines,
   waypoints: Waypoints,
   workflow: Workflow,
+  toggle: ToggleRight,
+  wrench: Wrench,
   zap: Zap
 };
 
@@ -116,14 +124,17 @@ const menuTab = (t: NavTab): MenuTab => ({
   value: t.id,
   title: t.label,
   icon: icon(t.icon),
-  shown: (me) => (!t.feature || can(me, t.feature)) && (!t.ledger || isFeatureOn(t.ledger)),
+  shown: (me) => (!t.feature || [t.feature].flat().some((f) => can(me, f))) && (!t.ledger || isFeatureOn(t.ledger)),
   subs: t.subs?.map(menuTab)
 });
+
+// A page left with one tab in this build has nothing to pick: neither the menu nor the page shows a tab.
+const menuTabs = (item: NavItem): MenuTab[] | undefined => (tabIds(item.path).length > 1 ? item.tabs?.map(menuTab) : undefined);
 
 export const MENU_PAGES: Record<string, MenuPage> = Object.fromEntries(
   navItems.map((item) => [
     item.path,
-    { route: item.path, title: item.label, icon: icon(item.icon), tabs: item.tabs?.map(menuTab), pref: item.pref }
+    { route: item.path, title: item.label, icon: icon(item.icon), tabs: menuTabs(item), pref: item.pref }
   ])
 );
 

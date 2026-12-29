@@ -33,13 +33,9 @@ export function agentOutputTokens(agent: AgentMessageMetadata | null): number {
   return Math.max(0, Math.trunc(agent?.usage_total?.output_tokens ?? 0));
 }
 
-/** Prompt-side tokens for compact UI: billed input + cached prompt tokens. */
+/** Prompt-side tokens for compact UI. `input_tokens` holds the cached ones already: adding them counted them twice. */
 export function agentInputTokensIncludingCached(agent: AgentMessageMetadata | null): number {
-  const u = agent?.usage_total;
-  if (!u) return 0;
-  const input = Math.max(0, Math.trunc(u.input_tokens ?? 0));
-  const cached = Math.max(0, Math.trunc(u.cached_input_tokens ?? 0));
-  return input + cached;
+  return Math.max(0, Math.trunc(agent?.usage_total?.input_tokens ?? 0));
 }
 
 /** True while hirocli marks the agent run as in progress (metadata.agent.status === 'processing'). */
@@ -116,8 +112,9 @@ export function telemetryBreakdownTitle(usage: AgentUsageTotals | undefined): st
 export function usageBreakdownTitle(usage: AgentUsageTotals | undefined): string {
   if (!usage) return '';
   const cached = Math.max(0, Math.trunc(usage.cached_input_tokens ?? 0));
-  const input = Math.max(0, Math.trunc(usage.input_tokens ?? 0));
-  const totalInput = cached + input;
+  // Provider `input_tokens` includes the cached ones; surface the rest as Input.
+  const totalInput = Math.max(0, Math.trunc(usage.input_tokens ?? 0));
+  const input = Math.max(0, totalInput - cached);
   const reasoning = Math.max(0, Math.trunc(usage.reasoning_tokens ?? 0));
   const totalOutput = Math.max(0, Math.trunc(usage.output_tokens ?? 0));
   // Provider `output_tokens` includes reasoning; surface non-reasoning completion as Output.

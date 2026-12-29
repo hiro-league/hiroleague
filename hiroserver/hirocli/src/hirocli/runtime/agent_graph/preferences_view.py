@@ -9,6 +9,7 @@ from __future__ import annotations
 from hiro_commons.log import Logger
 
 from ...domain.preferences import DEFAULT_MAX_HISTORY_MESSAGES
+from ...domain.preferences.models_initiation import DEFAULT_WAKE_EVERY_MIN
 
 log = Logger.get("AGENT.GRAPH.PREFS")
 
@@ -59,6 +60,10 @@ class PreferencesView:
 
         extraction = getattr(getattr(self.current, "memory", None), "extraction", None)
         return timedelta(minutes=int(getattr(extraction, "session_gap_minutes", 120) or 120))
+
+    def wake_every_min(self) -> int:
+        """How often Hiro wakes for a person, in minutes (``initiation.wake_every_min``)."""
+        return int(getattr(getattr(self.current, "initiation", None), "wake_every_min", 0) or DEFAULT_WAKE_EVERY_MIN)
 
     def memory(self):
         """The memory prefs sub-object (or None) — replaces getattr(...current..., 'memory')."""

@@ -36,6 +36,7 @@ from hiro_channel_sdk import message_story
 from hiro_channel_sdk.constants import (
     CONTENT_TYPE_LINK_CARD,
     MESSAGE_TYPE_MESSAGE,
+    WHATSAPP_CALL_REACT,
     WHATSAPP_CALL_SEND,
     WHATSAPP_ERROR_NOT_CONNECTED,
 )
@@ -219,6 +220,14 @@ class OutboundPipeline:
                     items=len(msg.content),
                 ),
             )
+
+    def feeling_awaited(self, sending_id: str) -> None:
+        """This WhatsApp message goes before its feeling is picked: its face waits for it."""
+        self._face.awaits(sending_id)
+
+    def feeling_picked(self, sending_id: str, expression: Mapping[str, Any] | None) -> None:
+        """The feeling of a message that went, or goes, without it (None for none)."""
+        self._face.picked(sending_id, expression)
 
     async def run(self) -> None:
         """Keep one sender per channel, started with the channel's first frame; stopping this stops them all. A
@@ -477,7 +486,7 @@ class OutboundPipeline:
                 return Handed(reply_delivery.EXPIRED)
             from .graph_event_subscriber import _build_reply_envelope
 
-            msg = _build_reply_envelope(answered, row.words, row.external_id, row.expression)
+            msg = _build_reply_envelope(answered, row.words, row.external_id, row.expression, row.reply_to)
         else:
             msg = _app_frame(row.external_id, row.channel_id, row.words, row.said, row.expression)
         return Handed(await self._hand_over(row, msg, await _device_targets(self._ctx, msg)))
@@ -535,7 +544,7 @@ class OutboundPipeline:
         try:
             if call is None:
                 raise ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
-            await call(WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, {"to": to, "text": words, **sent_media},
+            await call(WHATSAPP_CHANNEL, WHATSAPP_CALL_SEND, {"to": to, "text": words, "message_id": sending_id, **sent_media},
                        timeout=SEND_TIMEOUT_S)
         except ChannelCallError as exc:
             reason = "WhatsApp isn't running in HiroLeague" if exc.reason == "not_running" else str(exc)
@@ -549,6 +558,30 @@ class OutboundPipeline:
             return Handed(reply_delivery.UNSURE, reason, exc.reason)
         log.info(f"{LOG_OUT} Sent on WhatsApp", sending_id=sending_id, chars=len(words), kind=kind)
         return Handed(reply_delivery.SENT)
+
+    async def react(self, to: str, message_id: str, emoji: str) -> bool:
+        """Hiro's emoji on a person's WhatsApp message (``message_id``, as the core names it); whether it went. One that
+        doesn't is said here and never tried again: by then the talk has moved on. A test environment's stand-in only
+        logs it."""
+        from .extension_manager import ChannelCallError
+        from .whatsapp_for_extensions import SEND_TIMEOUT_S, WHATSAPP_CHANNEL
+
+        mode = switchboard.mode("whatsapp")
+        if mode != switchboard.REAL:
+            log.info(f"{LOG_OUT} WhatsApp is {mode} here — Hiro's emoji is only logged", msg_id=message_id, emoji=emoji)
+            return mode == switchboard.FAKE
+        call = getattr(self._sink, "call_channel", None)
+        try:
+            if call is None:
+                raise ChannelCallError("WhatsApp isn't running in HiroLeague", "not_running")
+            await call(WHATSAPP_CHANNEL, WHATSAPP_CALL_REACT, {"to": to, "message_id": message_id, "emoji": emoji},
+                       timeout=SEND_TIMEOUT_S)
+        except ChannelCallError as exc:
+            log.warning(f"⚠️ {LOG_OUT} Hiro's emoji isn't on WhatsApp — it shows in the chat only", error=str(exc),
+                        reason=exc.reason, msg_id=message_id)
+            return False
+        log.info(f"{LOG_OUT} Hiro's emoji went on WhatsApp", msg_id=message_id, emoji=emoji)
+        return True
 
     async def resend_waiting(self, channel: str) -> int:
         """The outbox's round: hand over the channel's waiting places that are due, oldest first, as a story of its

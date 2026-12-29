@@ -74,7 +74,7 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/extensions/address", "owner"),
     R("/api/extensions", "extensions"),
     R("/api/channels", "extensions"),
-    # What is wrong now: the bar above every page and the dashboard's card, for those who can open Extensions
+    # What is wrong now: the bar above every page, the chat page's warning and the dashboard's card, for those who can open Extensions
     R("/api/problems", "extensions"),
     # Pairing a phone: each signed-in person pairs their own; only an owner names someone else (Ground B,
     # domain/device_rights.py)
@@ -89,12 +89,14 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/characters", "assistant.characters"),
     # Conversations. Writing to Hiro is talking to it: the turn is the signed-in person's, in their own conversation
     R("/api/chat-channels/{channel_id}/messages/send", "assistant", action="talk"),
+    R("/api/chat-channels/{channel_id}/messages/by-external/{external_message_id}/emoji", "assistant", action="talk"),
     R("/api/chat-channels/{channel_id}/messages", "conversations", methods=GET),
     R("/api/chat-channels", "conversations", "memories", "logs.runs", methods=GET),
     R("/api/chat-channels", "conversations"),
     # The reminders page: the signed-in person's own reminders (Hiro Row 1 - Mind A)
     R("/api/reminders", "reminders", methods=GET),
     R("/api/reminders/{reminder_id}", "reminders"),
+    R("/api/reminders/{reminder_id}/times", "reminders"),
     # Memories: the graph's routes sit under /api/knowledge/graph, before the knowledge base's
     R("/api/knowledge/graph/export", "memories", action=SEE),
     R("/api/knowledge/graph/groups", "memories"),
@@ -121,6 +123,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     # AI: providers and models (keys, costs) apart from the profiles (which model and voice does each job)
     R("/api/catalog/reload", "ai.providers"),
     R("/api/catalog", "ai.providers", "ai.profiles", "assistant.characters", "settings", methods=GET),
+    # Which keys the server's environment holds: only for who may add them
+    R("/api/providers/env-keys", "ai.providers", action="change"),
     R("/api/providers", "ai.providers", "ai.profiles", "settings", methods=GET),
     R("/api/providers", "ai.providers"),
     R("/api/ai/usage", "logs.usage"),
@@ -140,7 +144,11 @@ ADMIN_RULES: tuple[Rule, ...] = (
     R("/api/preferences/schema", "settings"),
     R("/api/preferences/hiro-tools", "settings"),
     R("/api/web-search", "settings"),  # the web search's key, beside Hiro's tools
+    R("/api/langsmith", "settings"),  # where the AI traces go, beside the logs' settings
     R("/api/preferences/hiro-skills", "settings"),
+    # The voice hints: the names Hiro knows, and what the picked model would get (it changes nothing)
+    R("/api/preferences/voice-hints", "settings", action="see"),
+    R("/api/preferences/speech-languages", "ai.profiles"),  # what a transcription profile's languages are picked from
     R("/api/preferences", "settings", "assistant.characters", "memories", "ai.profiles", methods=GET),
     R("/api/preferences", "settings", "ai.profiles"),
     # Logs, apart from the graph runs (what Hiro recalled about people)
@@ -161,7 +169,8 @@ ADMIN_RULES: tuple[Rule, ...] = (
     Rule("/api/jobs/run-again", "owner"),
     Rule("/api/jobs/clear", "owner"),
     R("/api/jobs", "logs.runs", methods=GET),
-    # People and roles are the owner's
+    # People and roles are the owner's; their photos show beside their messages too
+    R("/api/people/{person_id}/photo", "conversations", methods=GET),
     Rule("/api/people", "owner"),
     Rule("/api/roles", "owner"),
     # The ways into HiroLeague (People → Sign-in): the owner's

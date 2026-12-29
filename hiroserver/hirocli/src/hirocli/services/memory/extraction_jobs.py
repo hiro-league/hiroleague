@@ -53,7 +53,8 @@ from ...domain.memory_ingest_cursor import (
     save_purpose,
     set_read_to,
 )
-from ...domain.message_store import _sync_list
+from ...domain.message_marks import BY_HIRO, emojis_in
+from ...domain.message_store import COMPLETED, _sync_list
 from ...domain.wake_ups import Job
 from ...runtime import stories
 from ...runtime.scheduler import JobFailed, JobRun, Later
@@ -110,7 +111,7 @@ def to_read(rows: list[dict[str, Any]], *, quiet: bool) -> list[dict[str, Any]]:
         following = at + 1
         while following < len(turns) and not _is_user(turns[following]) and _replies_to(turns[following], row):
             following += 1
-        if quiet or following > at + 1:
+        if quiet or following > at + 1 or _answered_by_emoji(row):
             end = following
     return turns[:end]
 
@@ -118,6 +119,14 @@ def to_read(rows: list[dict[str, Any]], *, quiet: bool) -> list[dict[str, Any]]:
 def _replies_to(row: dict[str, Any], message: dict[str, Any]) -> bool:
     meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
     return bool(meta.get("in_reply_to")) and str(meta.get("in_reply_to")) == str(message.get("external_id") or "")
+
+
+def _answered_by_emoji(row: dict[str, Any]) -> bool:
+    """Whether Hiro answered a message with an emoji alone: its turn has ended, and no reply of his follows it. While
+    the turn runs, the emoji may go before its words."""
+    meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+    agent = meta.get("agent") if isinstance(meta.get("agent"), dict) else {}
+    return agent.get("status") == COMPLETED and bool(emojis_in(meta).get(BY_HIRO))
 
 
 def exchanges_in(turns: list[dict[str, Any]]) -> int:
@@ -173,7 +182,7 @@ def after_turn(workspace_path: Path, channel_id: int, memory_prefs: Any, *, mess
         rows = _pending(workspace_path, channel_id) or []
     reading = to_read(rows, quiet=False)
     waiting = exchanges_in(reading)
-    turns = int(getattr(getattr(memory_prefs, "person", None), "extraction_turns", 3))
+    turns = int(getattr(getattr(memory_prefs, "person", None), "extraction_turns", 8))
     now = utc_now()
     # An answer to a conversation Hiro started is read at once: what the person said to it is what it was for
     at_once = waiting >= turns or answers_a_start(reading)
@@ -371,7 +380,7 @@ class MemoryExtractions:
 
 
 def describe(workspace_path: Path) -> Callable[[Job], JobDetails]:
-    """How the Background work page shows the part's jobs: a conversation's with a link to Chat channels."""
+    """How the Background work page shows the part's jobs: a conversation's with a link to Chats."""
 
     def details(job: Job) -> JobDetails:
         from ...domain.conversation_channel import _get_channel_by_id

@@ -36,8 +36,8 @@ def _change(says: str, personal: bool = False) -> ExtensionRight:
 CORE_FEATURES: list[ExtensionFeature] = [
     ExtensionFeature(id="assistant", name="Talking to Hiro",
                      rights=[_right("talk", "Talk", "On a chat channel, a device or the admin's chat")]),
-    ExtensionFeature(id="assistant.characters", name="Characters",
-                     rights=[_see("Hiro's characters"), _change("Add and change characters")]),
+    ExtensionFeature(id="assistant.characters", name="Hiro's character",
+                     rights=[_see("Who Hiro is"), _change("Hiro's photo, name and texts")]),
     ExtensionFeature(id="conversations", name="Conversations",
                      rights=[_see("Conversations and their messages", True), _change("Rename, clear and delete", True)]),
     ExtensionFeature(id="memories", name="Memories",

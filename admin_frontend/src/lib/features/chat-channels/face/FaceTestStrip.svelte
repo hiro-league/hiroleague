@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The face test (Hiro Row 1 - Body), in the dev admin only: a test of the face with no AI, over the composer. Pick a feeling and a
+  // The face test (Hiro Row 1 - Body), in the dev admin only: a test of the face with no AI, a tab of the options panel. Pick a feeling and a
   // strength, then Send (your words, or a line that fits the feeling when the box is empty): Hiro thinks a moment and
   // a made-up reply arrives with that feeling. With voice, it also plays a clip of those words (Windows' speech voice,
   // not Hiro's). Off, the composer sends for real again. Remove with face-test.svelte.ts and its two hooks (the
@@ -13,13 +13,12 @@
   // voice clip, so another feeling's reply comes without voice.
   // Phase 10: a reaction can land on your message first (a feeling, an action, or both), about a second after you send,
   // as the core writes it there while Hiro thinks; the reply then comes with its own feeling.
-  // Built from: the kit's PickSelect, Checkbox and Slider, shadcn's Button.
+  // Built from: the kit's PanelSection, PanelRow, PickSelect and Slider, shadcn's Button.
   import { Send } from '@lucide/svelte';
   import { Button } from '$kit/components/ui/button/index.js';
-  import { Checkbox } from '$kit/components/ui/checkbox/index.js';
   import { Slider } from '$kit/components/ui/slider/index.js';
-  import { CAT } from '$kit/ui/category';
-  import { cn } from '$lib/utils';
+  import PanelRow from '$kit/ui/panel-row.svelte';
+  import PanelSection from '$kit/ui/panel-section.svelte';
   import type { ChatChannelsPageController } from '$lib/features/chat-channels/state/chat-channels-controller.svelte';
   import type { StripSign } from './face-doing';
   import PickSelect from '$kit/ui/pick-select.svelte';
@@ -29,12 +28,8 @@
   import type { FaceAction } from './face-doing';
   import { faceTest } from './face-test.svelte';
 
-  type Props = {
-    ctrl: ChatChannelsPageController;
-    /** Only the on/off box: the floating window with its settings closed, where the messages need the room. */
-    folded?: boolean;
-  };
-  let { ctrl, folded = false }: Props = $props();
+  type Props = { ctrl: ChatChannelsPageController };
+  let { ctrl }: Props = $props();
 
   // Every feeling Hiro's body has, a new one from the expression editor included, with its family.
   const FEELING_CHOICES = FEELINGS.map((name: string) => ({
@@ -74,53 +69,42 @@
   }
 </script>
 
-{#snippet pick(title: string, options: { value: string; label: string }[], value: string, set: (v: string) => void, width: string, off = false)}
-  <label class="flex items-center gap-1">
-    <span class="text-muted-foreground">{title}</span>
-    <PickSelect class={cn('h-7 text-xs', width)} {options} {value} text={options.find((o) => o.value === value)?.label.split(' (')[0]} onchange={set} label={title} disabled={off} />
-  </label>
+{#snippet pick(title: string, options: { value: string; label: string }[], value: string, set: (v: string) => void, off = false)}
+  <PanelRow label={title}>
+    <PickSelect class="h-7 w-36 text-xs" {options} {value} text={options.find((o) => o.value === value)?.label.split(' (')[0]} onchange={set} label={title} disabled={off} />
+  </PanelRow>
 {/snippet}
 
 {#snippet glow(title: string, value: number, set: (v: number) => void)}
-  <span class="flex items-center gap-1.5" title="{title} while Hiro rests">
-    <span class="text-muted-foreground">{title}</span>
-    <Slider type="single" min={20} max={100} step={5} {value} onValueChange={set} class="w-14" aria-label="{title} at rest" />
-    <span class="w-8 tabular-nums">{value}%</span>
-  </span>
+  <PanelRow label={title} title="{title} while Hiro rests">
+    <Slider type="single" min={20} max={100} step={5} {value} onValueChange={set} class="w-24" aria-label="{title} at rest" />
+    <span class="w-9 text-right text-xs tabular-nums">{value}%</span>
+  </PanelRow>
 {/snippet}
 
-<!-- Two lines: what Hiro does on your message, then what its reply carries. -->
-<div class="grid gap-2 border-t pt-2 text-xs">
-  <div class="flex flex-wrap items-center gap-x-2 gap-y-2">
-    <label class="flex items-center gap-1.5" title="Made-up replies, with no AI">
-      <Checkbox checked={faceTest.on} onCheckedChange={(v) => (faceTest.on = v === true)} />
-      Test replies
-    </label>
-    {#if faceTest.on && !folded}
-      <span class={cn('font-semibold', CAT.text[1])}>Before the reply</span>
-      {@render pick('Reaction', REACTION_CHOICES, faceTest.reaction, (v) => (faceTest.reaction = v), 'w-28')}
-      {@render pick('Action', ACTION_CHOICES, faceTest.reactionAction, (v) => (faceTest.reactionAction = v), 'w-24')}
-      <span class={cn('font-semibold', CAT.text[2])}>At rest</span>
-      {@render glow('Screen and strip glow', faceTest.restScreen, (v) => (faceTest.restScreen = v))}
-      {@render glow("Ears' light", faceTest.restEars, (v) => (faceTest.restEars = v))}
-    {/if}
-  </div>
-  {#if faceTest.on && !folded}
-    <div class="flex flex-wrap items-center gap-x-2 gap-y-2">
-      <span class={cn('font-semibold', CAT.text[3])}>Reply</span>
-      {@render pick('Feeling', FEELING_CHOICES, faceTest.feeling, (v) => (faceTest.feeling = v), 'w-28')}
-      {@render pick('Strength', STRENGTHS, String(faceTest.strength), (v) => (faceTest.strength = Number(v)), 'w-[4.5rem]')}
-      {@render pick('Action', ACTION_CHOICES, faceTest.action, (v) => (faceTest.action = v), 'w-24')}
-      {@render pick('Plays', WHEN, faceTest.when, setWhen, 'w-32', faceTest.action === 'none')}
-      <!-- An action brings its own sign -->
-      {@render pick('Sign', SIGNS, faceTest.strip, setSign, 'w-[4.75rem]', faceTest.action !== 'none')}
-      <label class="flex items-center gap-1.5" title="A clip of the reply's words, in Windows' speech voice (not Hiro's)">
-        <Checkbox checked={faceTest.voice} onCheckedChange={(v) => (faceTest.voice = v === true)} />
-        Voice
-      </label>
-      <Button size="sm" variant="secondary" class="h-7" disabled={ctrl.agentTyping} onclick={send}>
-        <Send size={14} /> Send
-      </Button>
-    </div>
-  {/if}
-</div>
+<PanelRow label="Made-up replies, no AI" checked={faceTest.on} onchange={(v) => (faceTest.on = v)} />
+{#if faceTest.on}
+  <PanelSection title="Before the reply">
+    {@render pick('Reaction', REACTION_CHOICES, faceTest.reaction, (v) => (faceTest.reaction = v))}
+    {@render pick('Action', ACTION_CHOICES, faceTest.reactionAction, (v) => (faceTest.reactionAction = v))}
+  </PanelSection>
+  <PanelSection title="Reply">
+    {@render pick('Feeling', FEELING_CHOICES, faceTest.feeling, (v) => (faceTest.feeling = v))}
+    {@render pick('Strength', STRENGTHS, String(faceTest.strength), (v) => (faceTest.strength = Number(v)))}
+    {@render pick('Action', ACTION_CHOICES, faceTest.action, (v) => (faceTest.action = v))}
+    {@render pick('Plays', WHEN, faceTest.when, setWhen, faceTest.action === 'none')}
+    <!-- An action brings its own sign -->
+    {@render pick('Sign', SIGNS, faceTest.strip, setSign, faceTest.action !== 'none')}
+    <PanelRow
+      label="Voice"
+      title="A clip of the reply's words, in Windows' speech voice (not Hiro's)"
+      checked={faceTest.voice}
+      onchange={(v) => (faceTest.voice = v)}
+    />
+    <Button size="sm" variant="secondary" disabled={ctrl.agentTyping} onclick={send}><Send size={14} /> Send</Button>
+  </PanelSection>
+  <PanelSection title="At rest">
+    {@render glow('Screen and strip glow', faceTest.restScreen, (v) => (faceTest.restScreen = v))}
+    {@render glow("Ears' light", faceTest.restEars, (v) => (faceTest.restEars = v))}
+  </PanelSection>
+{/if}

@@ -59,6 +59,8 @@ class WhatsAppChannelConfig(BaseModel):
         default=None,
         title="Default character",
         description="Character for new conversations (default: the workspace default).",
+        # The admin's form leaves it out while this feature is off in the core's feature ledger
+        json_schema_extra={"feature": "characters"},
     )
     default_channel: str | None = Field(
         default=None,

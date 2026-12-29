@@ -5,27 +5,33 @@ image_gen recommendations are ignored — no matching preference slots yet.
 
 Phase 7b step 5: the chat slot is Hiro's chat AI profile (``llm.chat_profile``: a ``hiro-chat``
 profile with the chat preset tuning is made for the model), and with it the background jobs' profiles on the same
-model: the default profile and the few jobs it doesn't fit (``jobs.set_background_profiles``). The speech-to-text
-slot is still the model field ``llm.default_stt``.
+model: the default profile and the few jobs it doesn't fit (``jobs.set_background_profiles``); a job for which a
+provider that is set up recommends a model of its own runs on that one (``recommended_job_models``). The speech-to-text
+slot is the transcription profile Hiro listens with (``llm.listen_profile``).
 
-A key never picks Hiro's voice (``voice.hiro_profile``): spoken replies wait until the person sets
-them up (Onboarding plan: an optional item). A speech model picked from a key made every voice
+A key never picks Hiro's voice (``voice.hiro_profile``): spoken replies wait until the person picks a voice, there or
+later (``voice_choices``, ``pick_voice``). A speech model picked from a key made every voice
 reply a paid call nobody asked for.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from .available_models import AvailableModelsService
 from .credential_store import CredentialStore
 from .model_catalog import ModelCatalog, get_model_catalog
-from .preferences import WorkspacePreferences
+from .preferences import ListenProfile, WorkspacePreferences, picked_listen_profile
+from .preferences.defaults import LISTEN_LABEL, LISTEN_PROFILE_ID
 from .preferences.jobs import preset_profile, set_background_profiles, unique_profile_id
+from .preferences.models_voice import VOICE_PROVIDERS, VoiceProfile
+from .reply_ways import RANDOM, SAME
 
 # The kinds a key picks a model for. A provider's recommended speech model (tts) is left out: module notes.
 PICKED_KINDS = ("chat", "stt")
+HIRO_VOICE_ID = "hiro"
 
 
 @dataclass(frozen=True)
@@ -88,18 +94,98 @@ def compute_suggested_defaults(
     return out
 
 
+def recommended_job_models(catalog: ModelCatalog, available: AvailableModelsService) -> dict[str, str]:
+    """The model for each background job that has one of its own: the first provider, in the catalog's order, that is
+    set up and recommends one."""
+    picks: dict[str, str] = {}
+    for prov in catalog.list_providers():
+        for job, model in prov.recommended_job_models.items():
+            if job not in picks and available.is_model_available(model):
+                picks[job] = model
+    return picks
+
+
 def _slot_filled(prefs: WorkspacePreferences, kind: str) -> bool:
     if kind == "chat":
         return prefs.llm.chat_profile is not None
-    return prefs.llm.default_stt is not None
+    return prefs.llm.listen_profile is not None
+
+
+def pick_listen_model(prefs: WorkspacePreferences, model: str | None) -> None:
+    """Hiro listens with ``model``: the transcription profile it has moves to it (its languages and limit kept), or
+    one is made. None: it listens with nothing, and its profile stays for later."""
+    if model is None:
+        prefs.llm.listen_profile = None
+        return
+    profiles = prefs.listen.profiles
+    if (profile := picked_listen_profile(prefs)) is not None:
+        profile.model = model
+        return
+    # Listening back on with the model a profile already has: that one, with its languages
+    kept = next((pid for pid, p in profiles.items() if p.model == model), None)
+    if kept is None:
+        kept = unique_profile_id(profiles, LISTEN_PROFILE_ID)
+        profiles[kept] = ListenProfile(label=LISTEN_LABEL, model=model)
+    prefs.llm.listen_profile = kept
+
+
+@dataclass(frozen=True)
+class VoiceChoice:
+    """A voice setup offers: ``value`` ("google:kore") names its provider and the voice."""
+
+    value: str
+    label: str
+    provider_id: str
+
+
+def voice_choices(catalog: ModelCatalog, provider_ids: list[str]) -> list[VoiceChoice]:
+    """The voices of those providers that can speak: each has a speech model recommended in the catalog, its preset
+    voices there, and is one the core speaks with."""
+    out: list[VoiceChoice] = []
+    for pid in provider_ids:
+        prov = catalog.get_provider(pid)
+        if prov is None or prov.hidden or pid not in VOICE_PROVIDERS or "tts" not in catalog.suggested_defaults(pid):
+            continue
+        out += [VoiceChoice(f"{pid}:{v.id.lower()}", f"{v.id} ({v.description})" if v.description else v.id, pid)
+                for v in prov.tts_voices]
+    return out
+
+
+def picked_voice(prefs: WorkspacePreferences) -> str | None:
+    """The voice Hiro's own profile speaks with, as :class:`VoiceChoice` names it; None with no profile."""
+    profile = prefs.voice.profiles.get(prefs.voice.hiro_profile or "")
+    return f"{profile.provider}:{profile.voice}" if profile is not None else None
+
+
+def pick_voice(prefs: WorkspacePreferences, choice: VoiceChoice | None, catalog: ModelCatalog) -> None:
+    """Hiro speaks with ``choice``: the voice profile it has moves to it (its style and limit kept), or one is made on
+    its provider's recommended speech model. None: it doesn't speak, and its profile stays for later. The first voice
+    a home picks makes Hiro reply in text or voice, at random, unless how it replies was chosen already."""
+    voice = prefs.voice
+    if choice is None:
+        voice.hiro_profile = None
+        return
+    name = choice.label.split(" (")[0]
+    spoken = choice.value.partition(":")[2]
+    profile = voice.profiles.get(voice.hiro_profile or "")
+    if profile is not None and profile.provider == choice.provider_id:
+        profile.voice, profile.voice_label = spoken, name
+        return
+    if not voice.profiles and voice.replies_with == SAME:
+        voice.replies_with = RANDOM
+    pid = unique_profile_id(voice.profiles, HIRO_VOICE_ID)
+    voice.profiles[pid] = VoiceProfile(label="Hiro", model=catalog.suggested_defaults(choice.provider_id)["tts"],
+                                       voice=spoken, voice_label=name)
+    voice.hiro_profile = pid
 
 
 def apply_suggested_defaults(
     prefs: WorkspacePreferences,
     suggestions: list[DefaultSuggestion],
+    job_models: Mapping[str, str],
 ) -> list[DefaultSuggestion]:
-    """Write suggestions into empty slots (chat → a hiro-chat AI profile and the background jobs' profiles, stt →
-    ``llm.default_stt``)."""
+    """Write suggestions into empty slots (chat → a hiro-chat AI profile and the background jobs' profiles, those in
+    ``job_models`` on their own model; stt → a transcription profile, ``pick_listen_model``)."""
     applied: list[DefaultSuggestion] = []
     for s in suggestions:
         if s.catalog_kind not in PICKED_KINDS or _slot_filled(prefs, s.catalog_kind):
@@ -108,9 +194,9 @@ def apply_suggested_defaults(
             pid = unique_profile_id(prefs.ai.profiles, "hiro-chat")
             prefs.ai.profiles[pid] = preset_profile("chat", s.model_id)
             prefs.llm.chat_profile = pid
-            set_background_profiles(prefs, s.model_id)
+            set_background_profiles(prefs, s.model_id, job_models=job_models)
         else:
-            prefs.llm.default_stt = s.model_id
+            pick_listen_model(prefs, s.model_id)
         applied.append(s)
     return applied
 
@@ -132,4 +218,4 @@ def fill_onboarding_defaults(
     )
     if not suggestions:
         return []
-    return apply_suggested_defaults(prefs, suggestions)
+    return apply_suggested_defaults(prefs, suggestions, recommended_job_models(cat, ams))

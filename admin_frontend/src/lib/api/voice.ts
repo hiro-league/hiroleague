@@ -1,7 +1,8 @@
 /**
  * Voices (Phase 7b) — `/api/voice/...` (hirocli `admin_svelte/routes/voice.py` over `tools/voice.py`).
  * Voice profiles are created, changed and deleted through the preferences API (`voice.profiles.<id>`,
- * like `ai.profiles`); these routes read them, list Gemini's voices, design / add / delete our own,
+ * like `ai.profiles`); these routes read them, list a provider's voices, design / add / delete our own at Google,
+ * keep the clips a speech server in the home copies,
  * Try a profile (takes play from `/voice/clips/<id>.ogg`) and manage `voice.uses`.
  */
 import { base } from '$app/paths';
@@ -17,6 +18,10 @@ export type VoiceProfileFields = {
   voice: string;
   voice_label: string;
   style: string;
+  /** All the voice is told before the words, with places for {style}, {feeling} and {action}. */
+  prompt: string;
+  /** The profile that speaks when this one can't. */
+  fallback: string | null;
   /** USD a day; past it the profile's clips are refused until midnight. null = no limit. */
   max_cost_day: number | null;
 };
@@ -26,12 +31,12 @@ export type VoiceProfileRow = VoiceProfileFields & {
   id: string;
   provider: string;
   line: string;
-  /** Google still has the voice; null when not checked (the list unreadable). */
+  /** Its provider still has the voice; null when not checked (the list unreadable). */
   voice_ok: boolean | null;
   used_by: string[]; // voice use keys, "home:speak"
 };
 
-export type GeminiVoice = {
+export type ProviderVoice = {
   id: string;
   name: string;
   source: VoiceSource;
@@ -50,9 +55,11 @@ export type VoiceCatalog = {
   tag_groups: Record<string, string[]>;
   max_chars: number;
   design_languages: string[];
+  /** Who can speak, by id: its name, and the prompt a profile on it starts with. */
+  providers: Record<string, { name: string; prompt: string }>;
 };
 
-export type VoiceVoices = { voices: GeminiVoice[]; total: number; languages: { code: string; count: number }[] };
+export type VoiceVoices = { voices: ProviderVoice[]; total: number; languages: { code: string; count: number }[] };
 
 /** A clip made by Try it or a design (play it from `voiceClipUrl(id)`). */
 export type VoiceClip = { id: string; seconds: number; bytes: number; took_s: number; cost_usd: number | null; cost_exact: boolean };
@@ -66,6 +73,7 @@ export const listVoiceProfiles = () => apiRequest<{ profiles: VoiceProfileRow[] 
 export const getVoiceCatalog = () => apiRequest<VoiceCatalog>('/voice/catalog');
 
 export function listVoices(q: {
+  provider?: string;
   source?: VoiceSource;
   language?: string;
   gender?: string;
@@ -79,17 +87,35 @@ export function listVoices(q: {
 }
 
 /** A voice's sample, to play in an <audio> (the core makes a prebuilt voice's once and keeps it). */
-export const voiceSampleUrl = (voiceId: string) => `${base}/api/voice/voices/${encodeURIComponent(voiceId)}/sample`;
+export const voiceSampleUrl = (voiceId: string, provider = 'google') =>
+  `${base}/api/voice/voices/${encodeURIComponent(voiceId)}/sample?provider=${encodeURIComponent(provider)}`;
 export const voiceClipUrl = (clipId: string, download = false) =>
   `${base}/api/voice/clips/${encodeURIComponent(clipId)}.ogg${download ? '?download=true' : ''}`;
 
 export const designVoice = (body: { name: string; description: string; language?: string; gender?: string }) =>
   // Google takes about 30 s to make a voice.
-  apiRequest<{ voice: GeminiVoice; clip: VoiceClip }>('/voice/voices', { method: 'POST', body, timeoutMs: 240_000 });
+  apiRequest<{ voice: ProviderVoice; clip: VoiceClip }>('/voice/voices', { method: 'POST', body, timeoutMs: 240_000 });
 export const addVoice = (voiceId: string) =>
   apiRequest<{ voice_id: string }>('/voice/voices/add', { method: 'POST', body: { voice_id: voiceId }, timeoutMs: 60_000 });
 export const deleteVoice = (voiceId: string) =>
   apiRequest<{ voice_id: string }>(`/voice/voices/${encodeURIComponent(voiceId)}`, { method: 'DELETE', timeoutMs: 60_000 });
+
+/** Keep a clip as a voice for the speech server in the home. */
+export async function addVoiceClip(voice: { name: string; words: string; clip: File }): Promise<{ voice_id: string }> {
+  const { name, words, clip } = voice;
+  return apiRequest('/voice/saved-clips', { method: 'POST', body: { name, words, clip_b64: await base64Of(clip) }, timeoutMs: 60_000 });
+}
+export const deleteVoiceClip = (voiceId: string) =>
+  apiRequest<{ voice_id: string }>(`/voice/saved-clips/${encodeURIComponent(voiceId)}`, { method: 'DELETE' });
+
+const base64Of = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    // "data:audio/wav;base64,UklG…": what follows the comma
+    reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+    reader.onerror = () => reject(new Error("The file couldn't be read."));
+    reader.readAsDataURL(file);
+  });
 
 export const tryVoice = (body: { text: string; profile_id?: string | null; draft?: VoiceProfileFields | null }) =>
   apiRequest<{ clip: VoiceClip }>('/voice/try', { method: 'POST', body, timeoutMs: 180_000 });

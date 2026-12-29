@@ -1,6 +1,7 @@
 r"""hiro-work lab: the test lab (the plan "Test lab"): test areas on fresh throwaway machines, through its queue.
 
-    hiro-work lab run <machine> [<machine> ...] [--areas A,B] [--env N] [--keep] [--fresh] [--wait MIN] [--dry-run]
+    hiro-work lab run <machine> [<machine> ...] [--areas A,B] [--env N] [--keep] [--fresh] [--wait MIN]
+                      [--why "<reason>"] [--dry-run]
     hiro-work lab run --schedule <name> [--dry-run]   exactly the list a schedule holds
     hiro-work lab schedule add <name> <machine> ... [--areas A,B] [--env N] [--fresh] [--wait MIN]
     hiro-work lab schedule list | remove <name>
@@ -128,7 +129,8 @@ def run_command(a) -> list[str]:
             "--areas", a.areas or "install", *(["--keep"] if a.keep else []), *(["--fresh"] if a.fresh else []),
             *(["--wait", str(a.wait)] if a.wait is not None else []),
             # Who started it, for the Lab page: a schedule by its name (a request names none)
-            *(["--schedule", a.schedule] if getattr(a, "schedule", None) else [])]
+            *(["--schedule", a.schedule] if getattr(a, "schedule", None) else []),
+            *(["--why", a.why] if getattr(a, "why", None) else [])]
 
 
 def cmd_run(a) -> int:
@@ -237,6 +239,7 @@ def add_parser(sub) -> None:
     r.add_argument("--keep", action="store_true", help="keep each machine after the run (hiro-work lab release)")
     r.add_argument("--fresh", action="store_true", help="everything from the internet, not through the cache on Simone")
     r.add_argument("--wait", type=float, help="minutes a machine waits for its turn before it is skipped")
+    r.add_argument("--why", help="why it is run, in a few words: the run's name on CodeHiro's Test lab")
     r.set_defaults(func=cmd_run)
     sc = lab.add_parser("schedule", help="the lists Michel set to run at a time (the Claude app's scheduled tasks)")
     scs = sc.add_subparsers(dest="schedule_cmd", required=True)
