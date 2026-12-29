@@ -2,6 +2,20 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.62 · build 64 - Tue, Dec 29, 2026, 10:50 PM
+
+### UI kit
+
+#### Fixed
+
+- A page no longer stops loading after several full page loads or open tabs of one app: `$kit/live` closes its stream while the page is hidden or left. When the page shows again, `onNotices` runs whatever its types, and the page reloads what it missed.
+
+### Channel SDK
+
+#### Added
+
+- `METHOD_PEOPLE_PHOTOS` (`people.photos`) gives an app approved to see people everyone's photo and its version. The picture itself is sent only where the version the app says it has is another one.
+
 ## Hiro League 0.3.61 · build 63 - Tue, Dec 29, 2026, 8:04 PM
 
 ### Core
