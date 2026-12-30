@@ -2,6 +2,20 @@
 
 Every release of Hiro League, newest first: the core (its server and admin), the device app, and the kits and SDK apps are built with, each under its own heading. The deploy writes it when it releases this repo, in the layout of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A release marked [FAILED] never ran live; the fix is the next release.
 
+## Hiro League 0.3.63 · build 65 - Wed, Dec 30, 2026, 4:00 AM
+
+### Core
+
+#### Added
+
+- An app's question to an AI profile that runs on a Claude or ChatGPT plan can use that plan's own web search. Such a question has 10 minutes.
+
+### Backend kit
+
+#### Added
+
+- `profiles.ask(..., web=True)` lets a plan's AI search the web for the answer. Any other kind of profile answers from what it knows.
+
 ## Hiro League 0.3.62 · build 64 - Tue, Dec 29, 2026, 10:50 PM
 
 ### UI kit
