@@ -27,7 +27,8 @@ One run, started when Michel says, ships everything committed since the last one
    need a restart: the deploy never restarts one). A repo whose bare repo already has the commit but doesn't run it
    (its last deploy failed) is deployed again by running its post-receive hook on Simone, as the push would have. A
    repo that runs its latest but whose last deploy failed (aicam's pull went in, then its check said no) is deployed
-   again too, so its check runs again: the deploys' own events say how each repo's last deploy ended. Each deploy's
+   again too, so its check runs again: the deploys' own events say how each repo's last deploy ended. A packaged app
+   there is only checked again (Facts.check_only): Simone's core installs no version it runs already. Each deploy's
    own safety (database copies, migration trials, going back by itself) is the hook's, untouched here. A failed core
    deploy stops the apps. A packaged app (apps.toml's deploy = "package": CodeHiro) has no hook: the deploy builds its
    wheel on the PC from the commit, runs its checks there, and hands it to Simone's core (`hiro extension upgrade`),
@@ -170,6 +171,13 @@ class Facts:
     tag: str = ""                               # the release tag head carries, pushed with it
     core: str = ""                              # a packaged app: the core's commit its package is built with, the
                                                 # one that runs once the deploy ends (make_releases pins it)
+
+    @property
+    def check_only(self) -> bool:
+        """A packaged app that runs dev/main already, whose last deploy failed: it is installed, so its check said no.
+        Only the check runs again. A fix: it was deployed again like the others, but Simone's core refuses a version
+        that isn't newer than the one it runs, so a release marked failed by mistake (MoneyHiro 0.1.4) stayed so."""
+        return DEPLOY.get(self.repo) == PACKAGE and self.last_failed and not self.live_lacks
 
 
 def problems(f: Facts) -> list[str]:
@@ -342,10 +350,13 @@ def service_of(repo: str) -> str | None:
     return None
 
 
-def journal_since(service: str, since: int) -> str:
-    """A shell command for a service's journal since a time, one JSON object a line, each with its run's id."""
+def journal_since(service: str, since: int, errors_only: bool = False) -> str:
+    """A shell command for a service's journal since a time, one JSON object a line, each with its run's id.
+    ``errors_only``: a long span (a release that has run for hours), so only the lines that can hold an error come, and
+    the cut at 2000 can't drop one behind the pages' requests (a message that isn't UTF-8 comes as bytes: kept)."""
+    pick = r""" | grep -E 'ERROR|CRITICAL|Traceback|"MESSAGE":\['""" if errors_only else ""
     return (f"journalctl -u {service} --since @{since} --no-pager -o json"
-            " --output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,INVOCATION_ID 2>/dev/null | tail -n 2000")
+            f" --output-fields=MESSAGE,_SYSTEMD_INVOCATION_ID,INVOCATION_ID 2>/dev/null{pick} | tail -n 2000")
 
 
 def new_run_lines(journal: list[str], old_run: str) -> str:
@@ -386,6 +397,20 @@ def running_run(service: str) -> str:
         return ""
     run = res.stdout.strip()
     return run if res.returncode == 0 and re.fullmatch(r"[0-9a-f]{32}", run) else ""
+
+
+def started_at(service: str) -> int:
+    """When the service's run now started, in epoch seconds. Stops the check when it can't be read: with no start, a
+    release's errors could be missed."""
+    try:
+        res = subprocess.run([*SSH, f'date -d "$(systemctl show -p ActiveEnterTimestamp --value {service})" +%s'],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except subprocess.TimeoutExpired as e:
+        raise hw.Stop(f"when {service} started can't be read: Simone didn't answer") from e
+    # An empty time (a service that doesn't run) is today's midnight to `date`: the health check says it is down
+    if res.returncode != 0 or not res.stdout.strip().isdigit():
+        raise hw.Stop(f"when {service} started can't be read: {res.stderr.strip()[-200:] or 'no answer'}")
+    return int(res.stdout)
 
 
 def restart_hints(changed: list[str]) -> list[str]:
@@ -720,8 +745,12 @@ def plan_releases(facts: list[Facts], plan: Plan, server: dict[str, str]) -> Rel
             rels.core_commit = live
     except version_rule.VersionError as e:
         rels.stop("hiroleague", f"where its kits last changed can't be told: {e}")
+    checked = {f.repo for f in facts if f.check_only}
     for repo, rel in rels.releases.items():
         if rel.piece != version_rule.APP:
+            continue
+        if rel.again and repo in checked:  # nothing is built: it keeps what its build recorded, whatever core runs now
+            rel.built_with = release.built_before(events, repo, rel.version.release)
             continue
         rel.built_with = app_built_with(rels, repo, server)
         if release.newer(rel.built_with, rels.core):
@@ -819,6 +848,8 @@ def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None
             out(f"  x {why}")
         if f.live_unknown:
             out(f"  ! {f.live_unknown}: deployed again")
+        elif f.check_only:
+            out("  ! it runs its latest, but its last deploy's check failed: checked again, nothing is installed")
         elif f.last_failed:
             out("  ! it runs its latest, but its last deploy failed (its deploy or its check): deployed again")
         elif f.rebuild and not f.live_lacks:
@@ -858,7 +889,9 @@ def show(out: Out, facts: list[Facts], plan: Plan, rels: Releasing | None = None
     out("Plan:")
     out("  1. push to GitHub, side by side: " + (", ".join(plan.push) or "nothing"))
     def named(repos: list[str]) -> str:
-        return ", ".join(r + (" (again)" if r in plan.again else "") for r in repos)
+        checked = {f.repo for f in facts if f.check_only}
+        return ", ".join(r + (" (again)" if r in plan.again else " (its check only)" if r in checked else "")
+                         for r in repos)
 
     out("  2. deploy first: " + (named(plan.first) or "(the core has nothing new)"))
     out("  3. then deploy side by side: " + (named(plan.then) or "nothing"))
@@ -1109,7 +1142,10 @@ def hand_over(out: Out, task: str, f: Facts, log: Path) -> str:
 
 def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> None:
     """The repo's own deploy (its hook on Simone, run by the push, or by hand when the push would carry nothing),
-    then the checks that it went live."""
+    then the checks that it went live. A packaged app that runs this commit already is only checked."""
+    if f.check_only:
+        check_again(out, task, f, r)
+        return
     d, main = hw.repo_dir(0, f.repo), hw.main_of(f.repo)
     since = int(time.time()) - 5  # Simone's log lines from here on are this deploy's (clocks within seconds)
     service = service_of(f.repo)
@@ -1165,7 +1201,21 @@ def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> Non
         verify(out, task, f, r, since, old_run)
 
 
-def verify(out: Out, task: str, f: Facts, r: Result, since: int, old_run: str = "") -> None:
+def check_again(out: Out, task: str, f: Facts, r: Result) -> None:
+    """A packaged app that runs its latest and whose last deploy's check failed: the same check, on its log since the
+    release that runs started. Nothing is built, installed or restarted."""
+    r.deployed = True  # it runs already (Facts.check_only)
+    r.notes.append("it ran this release already: only checked again, on its log since it started")
+    try:
+        since = started_at(service_of(f.repo) or "")
+    except hw.Stop as e:
+        r.failed = str(e)
+        return
+    with contextlib.suppress(hw.Stop):
+        verify(out, task, f, r, since, errors_only=True)
+
+
+def verify(out: Out, task: str, f: Facts, r: Result, since: int, old_run: str = "", errors_only: bool = False) -> None:
     """The standard's "Verify after a deploy": it answers, and its log shows no new errors. A service's log is the new
     release's only: the lines of the run that was stopped for the deploy (``old_run``) aren't its, nor is a page's that
     is still open on another version and asks for that version's files (others_files)."""
@@ -1179,7 +1229,7 @@ def verify(out: Out, task: str, f: Facts, r: Result, since: int, old_run: str = 
                   f" {journal_since('hiro', since)}")
     else:
         # An app's own log: its container's (a new container, so the new release's only), or a packaged app's service's
-        logs = (journal_since(service_of(f.repo) or "", since) if kind == PACKAGE
+        logs = (journal_since(service_of(f.repo) or "", since, errors_only) if kind == PACKAGE
                 else f"docker logs --since {since} {f.repo} 2>&1 | tail -n 2000")
         script = (f"curl -fsS --max-time 5 http://127.0.0.1:{APP_PORT[f.repo]}/api/health >/dev/null && echo ANSWERS "
                   f"|| echo SILENT; {logs}")

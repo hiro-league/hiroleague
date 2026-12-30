@@ -906,3 +906,74 @@ def test_an_app_in_a_container_is_asked_inside_it(monkeypatch):
     assert tr.others_files("homehiro", ["nodes/3.old.js", "nodes/3.new.js"]) == {"nodes/3.old.js"}
     assert asked[0].startswith("docker exec homehiro sh -c 'ui=/app/static; ")
     assert tr.others_files("homehiro", []) == frozenset() and len(asked) == 1
+
+
+# --------------------------------------------------------------- a packaged app whose check failed: only checked again
+
+
+def ran_already(head: str = "1" * 40, **kw) -> tr.Facts:
+    return tr.Facts("moneyhiro", head, live=head, last_failed=True, **kw)
+
+
+def test_a_packaged_app_that_runs_its_latest_after_a_failed_check_is_only_checked_again(live_ui, monkeypatch):
+    """Simone's core refuses a version it runs already, so MoneyHiro 0.1.4, marked failed by mistake, stayed failed."""
+    monkeypatch.setattr(tr, "hand_over", lambda *a: pytest.fail("nothing is built or installed"))
+    monkeypatch.setattr(tr, "started_at", lambda service: {"hiro-money": 1798642302}[service])
+    live_ui.append(OLD_TAB)
+    f = ran_already()
+    plan = tr.make_plan([f])
+    assert plan.then == ["moneyhiro"] and plan.again == []
+    said = []
+    tr.show(said.append, [f], plan)
+    assert any("checked again, nothing is installed" in line for line in said)
+    assert any("moneyhiro (its check only)" in line for line in said)
+    r = tr.Result("moneyhiro")
+    tr.deploy(tr.Out(None), "deploy-x", f, r)
+    assert tr.runs_head([f], plan, [r]) == {"moneyhiro"}  # so its release event says it went live
+    assert tr.last_failed(["moneyhiro"]) == set()
+
+
+def test_the_check_run_again_still_fails_for_a_real_error(live_ui, monkeypatch):
+    monkeypatch.setattr(tr, "started_at", lambda service: 1)
+    live_ui += [OLD_TAB, "ERROR:     moneyhiro.book: no such table: entry"]
+    f, r = ran_already(), tr.Result("moneyhiro")
+    tr.deploy(tr.Out(None), "deploy-x", f, r)
+    assert r.errors == 1 and tr.runs_head([f], tr.make_plan([f]), [r]) == set()
+    assert tr.last_failed(["moneyhiro"]) == {"moneyhiro"}
+
+
+def test_with_no_start_to_read_from_the_check_run_again_fails(live_ui, monkeypatch):
+    monkeypatch.setattr(tr.subprocess, "run", lambda *a, **kw: type(
+        "R", (), {"stdout": "", "stderr": "date: invalid date", "returncode": 1})())
+    f, r = ran_already(), tr.Result("moneyhiro")
+    tr.deploy(tr.Out(None), "deploy-x", f, r)
+    assert "can't be read: date: invalid date" in r.failed
+    assert tr.runs_head([f], tr.make_plan([f]), [r]) == set()
+
+
+def test_only_a_packaged_app_that_runs_the_commit_is_checked_without_a_deploy():
+    assert ran_already().check_only
+    assert not ran_already(live_lacks=["a"]).check_only  # a new release: installed as ever
+    assert not tr.Facts("moneyhiro", "h", live="h").check_only
+    assert not tr.Facts("homehiro", "h", live="h", last_failed=True).check_only  # its hook runs again
+
+
+def test_a_long_span_reads_only_the_lines_that_can_hold_an_error():
+    """The cut at 2000 lines would drop an error behind hours of pages' requests."""
+    assert "| grep -E 'ERROR|CRITICAL|Traceback|" in tr.journal_since("hiro-money", 1, errors_only=True)
+    assert "grep" not in tr.journal_since("hiro-money", 1)
+
+
+def test_an_app_only_checked_again_keeps_the_core_it_was_built_with(two_repos):
+    """A core deployed since is not the one its package was built with, and no kit change waits for it."""
+    d = hw.ROOT / "env0" / "moneyhiro"
+    head = _repo(d, "backend/pyproject.toml", '[project]\nname = "m"\nversion = "0.1.0"\n')
+    _git(d, "tag", "v0.1.0")
+    hw.event(task="deploy-before", env=0, repo="moneyhiro", step="release", phase="end", ok=False, piece="moneyhiro",
+             version="0.1.0", build=1, failed=True, built_with="0.2.9",
+             changes=[{"kind": "Added", "items": ["**CDs:** Every column sorts."]}])
+    f = ran_already(head)
+    rels = tr.plan_releases([f], tr.make_plan([f]), {
+        "hiroleague-runs": f"/opt/hiroleague/releases/t-0.3.0-{two_repos['live']}"})
+    assert not rels.stops and rels.releases["moneyhiro"].again
+    assert rels.releases["moneyhiro"].built_with == "0.2.9"

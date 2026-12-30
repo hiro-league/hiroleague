@@ -473,6 +473,12 @@ def said_before(events: Iterable[dict], repo: str, version: str) -> list[Change]
     return found
 
 
+def built_before(events: Iterable[dict], repo: str, version: str) -> str | None:
+    """The Hiro League release the last release event of ``repo``'s ``version`` says it is built with."""
+    said = [e for e in events if e.get("step") == "release" and e.get("repo") == repo and e.get("version") == version]
+    return said[-1].get("built_with") if said else None
+
+
 def event_fields(rel: Release, failed: bool) -> dict:
     """The release event's own fields (the deploy's task id is the event's task)."""
     changes = [{**({"component": c.component} if c.component else {}), "kind": c.kind, "items": c.items}
