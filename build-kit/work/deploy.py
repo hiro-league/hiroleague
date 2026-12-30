@@ -61,6 +61,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -101,6 +102,7 @@ CORE_HEALTH_CURL = ("printf 'header = \"Authorization: Bearer %s\"\\n' "
 # as its repo, compose.yaml) runs an image labelled with its commit (the build kit's and CodeHiro's Dockerfile)
 CORE_CURRENT = "/opt/hiroleague/current"
 REVISION_LABEL = "org.opencontainers.image.revision"
+APPS_HOME = "/opt/hiroleague/apps"  # each app the core installed, in a folder named by its key
 # Kinds whose deploy builds and starts something, so what runs can lag what was sent
 BUILT = (CORE, APP, PACKAGE)
 APP_PORT = {a.repo: a.live_port for a in appfile.APPS}  # apps.toml
@@ -117,6 +119,12 @@ SERVER = "simone"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", SERVER]
 # Log lines that count as an error after a deploy
 ERROR_RE = re.compile(r"\b(ERROR|CRITICAL)\b|Traceback \(most recent call last\)")
+# A page's report (the backend kit's page_problems.py) that it couldn't get one of the UI's built files, in the words of
+# Chrome, of Firefox, and of Vite for a page's CSS. The file's name goes into a command on Simone: plain names only
+PAGE_FILE_RE = re.compile(
+    r"\.page: Page \S+ (?:stopped working|had an error): \w*Error: (?:Failed to fetch dynamically imported module:"
+    r"|error loading dynamically imported module:|Unable to preload CSS for) "
+    r"\S*/_app/immutable/((?:[\w-]+/)+[\w.-]+\.(?:js|css))(?![\w./-])", re.ASCII)
 # Camera addresses are redacted from anything shown (working rules, LAN only)
 CAMERA_URL_RE = re.compile(r"\b(rtsps?|rtmp)://\S+")
 # aicam: a changed top folder -> what to restart for it (compose.yaml's services; host/ and ha/ have their own steps)
@@ -287,10 +295,41 @@ def redact(line: str) -> str:
     return CAMERA_URL_RE.sub(r"\1://<redacted>", line)
 
 
-def error_lines(log: str, limit: int = 5) -> tuple[int, list[str]]:
-    """The error lines in a log: how many, and the first few, camera addresses redacted."""
-    hits = [redact(ln.strip()) for ln in log.splitlines() if ERROR_RE.search(ln)]
+def error_lines(log: str, limit: int = 5, others: frozenset[str] = frozenset()) -> tuple[int, list[str]]:
+    """The error lines in a log: how many, and the first few, camera addresses redacted. ``others``: built files of
+    another release (others_files); a page's line about one of them isn't this release's error."""
+    hits = [redact(ln.strip()) for ln in log.splitlines() if ERROR_RE.search(ln) and page_file(ln) not in others]
     return len(hits), hits[:limit]
+
+
+def page_file(line: str) -> str | None:
+    """The built file (under _app/immutable/) a page says it couldn't get, when the line is that report."""
+    m = PAGE_FILE_RE.search(line)
+    return m[1] if m else None
+
+
+def others_files(repo: str, files: list[str]) -> frozenset[str]:
+    """Of the built files pages couldn't get, those of another release: the release that runs neither has the file nor
+    names it anywhere in its built UI, so only a tab opened on another version can have asked for it.
+    A fix: a tab still open on 0.1.3 asked for a page's file as MoneyHiro 0.1.4 went live, and 0.1.4 was marked failed
+    for it. A file the release names but lacks is its own fault, and one it has did fail to load: both count, as does
+    everything when Simone can't say. Asked on the disk, since an app answers a missing file with its page, not a 404."""
+    if not files:
+        return frozenset()
+    script = ('[ -d "$ui/_app/immutable" ] || exit 1; '
+              f"for f in {' '.join(files)}; do "
+              '[ -e "$ui/_app/immutable/$f" ] && continue; '
+              'grep -rqF -e "${f##*/}" "$ui"; [ $? -eq 1 ] && echo "$f"; done; exit 0')
+    if DEPLOY[repo] == PACKAGE:
+        cmd = f"ui=$(echo {APPS_HOME}/{APP_KEY[repo]}/current/tools/*/lib/python*/site-packages/*/static); {script}"
+    else:
+        cmd = f"docker exec {repo} sh -c {shlex.quote(f'ui=/app/static; {script}')}"
+    try:
+        res = subprocess.run([*SSH, cmd], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=60)
+    except subprocess.TimeoutExpired:
+        return frozenset()
+    return frozenset(res.stdout.split()) & frozenset(files) if res.returncode == 0 else frozenset()
 
 
 def service_of(repo: str) -> str | None:
@@ -1128,7 +1167,8 @@ def deploy(out: Out, task: str, f: Facts, r: Result, again: bool = False) -> Non
 
 def verify(out: Out, task: str, f: Facts, r: Result, since: int, old_run: str = "") -> None:
     """The standard's "Verify after a deploy": it answers, and its log shows no new errors. A service's log is the new
-    release's only: the lines of the run that was stopped for the deploy (``old_run``) aren't its."""
+    release's only: the lines of the run that was stopped for the deploy (``old_run``) aren't its, nor is a page's that
+    is still open on another version and asks for that version's files (others_files)."""
     kind = DEPLOY[f.repo]
     if kind == AICAM:
         script = 'git -C ~/aicam rev-parse HEAD; git -C ~/aicam status --porcelain | wc -l'
@@ -1159,7 +1199,13 @@ def verify(out: Out, task: str, f: Facts, r: Result, since: int, old_run: str = 
             return
         r.answers = bool(lines) and lines[0].strip() == "ANSWERS"
         log = new_run_lines(lines[1:], old_run) if kind in (CORE, PACKAGE) else "\n".join(lines[1:])
-        r.errors, r.error_samples = error_lines(log)
+        others = frozenset()
+        if kind != CORE:  # the core's own admin reports no page's problems to its log
+            others = others_files(f.repo, sorted({name for ln in log.splitlines() if (name := page_file(ln))}))
+        r.errors, r.error_samples = error_lines(log, others=others)
+        if others:
+            r.notes.append("not counted: a page still open on another version asked for what this release never had: "
+                           + ", ".join(sorted(others)))
         if not r.answers:
             raise hw.Stop("it doesn't answer")
         if r.errors:

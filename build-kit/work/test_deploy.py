@@ -1,5 +1,6 @@
 """The deploy's choices: what lacks what, what stops it, the order (the core first, the rest side by side)."""
 
+import sys
 from datetime import datetime
 
 import pytest
@@ -814,3 +815,94 @@ def test_verify_counts_only_the_new_releases_lines(tmp_path, monkeypatch):
     with pytest.raises(hw.Stop, match="1 error line"):
         tr.verify(tr.Out(None), "deploy-x", f, tr.Result("hiroleague"), 1, OLD_RUN)
     assert "-o json" in ran[0]
+
+
+# A tab still open on the version before, and what the browsers say of a file it couldn't get
+ORIGIN = "https://money.hiro.local/_app/immutable/"
+CHROME = "Failed to fetch dynamically imported module: " + ORIGIN
+OLD_TAB = (f"ERROR:     moneyhiro.page: Page / stopped working: TypeError: {CHROME}nodes/3.I8M5BqOx.js \u00b7 page=/ "
+           "\u00b7 problem=page \u00b7 count=3")
+
+
+def page_line(words: str) -> str:
+    return f"ERROR:     moneyhiro.page: Page /cds had an error: {words}"
+
+
+def test_a_page_says_which_built_file_it_could_not_get():
+    assert tr.page_file(OLD_TAB) == "nodes/3.I8M5BqOx.js"
+    assert tr.page_file(page_line(f"TypeError: error loading dynamically imported module: {ORIGIN}chunks/-g_9.js")) \
+        == "chunks/-g_9.js"
+    assert tr.page_file(page_line("Error: Unable to preload CSS for /_app/immutable/assets/12.Dwfe.css")) \
+        == "assets/12.Dwfe.css"
+
+
+@pytest.mark.parametrize("line", [
+    page_line("TypeError: x is undefined"),
+    page_line("TypeError: Importing a module script failed."),  # Safari names no file: it can't be told, so it counts
+    f"ERROR:     moneyhiro.book: TypeError: {CHROME}nodes/3.a.js",  # not a page's report
+    page_line(f"TypeError: {CHROME}nodes/../../3.a.js"),
+    page_line(f"TypeError: {CHROME}nodes/$(reboot).js"),  # a page's words reach Simone's shell only as a plain name
+])
+def test_any_other_line_names_no_built_file(line):
+    assert tr.page_file(line) is None
+
+
+@pytest.fixture
+def live_ui(tmp_path, monkeypatch):
+    """Simone, played by this computer's own shell on a small built UI: the release that runs has nodes/3.new.js, and
+    names nodes/4.lost.js without having it."""
+    monkeypatch.setattr(hw, "EVENTS", tmp_path / "events.jsonl")
+    ui = tmp_path / "money/current/tools/moneyhiro/lib/python3.12/site-packages/moneyhiro/static/_app/immutable"
+    (ui / "nodes").mkdir(parents=True)
+    (ui / "entry").mkdir()
+    (ui / "nodes/3.new.js").write_text("page", encoding="utf-8")
+    (ui / "entry/app.x.js").write_text('import("../nodes/3.new.js");import("../nodes/4.lost.js")', encoding="utf-8")
+    monkeypatch.setattr(tr, "APPS_HOME", tmp_path.as_posix())
+    log: list[str] = []
+    real = tr.subprocess.run
+
+    def run(cmd, **kw):
+        if "journalctl" in cmd[-1]:
+            said = ["ANSWERS", *_journal(*({"MESSAGE": m, "_SYSTEMD_INVOCATION_ID": NEW_RUN} for m in log))]
+            return type("R", (), {"stdout": "\n".join(said), "returncode": 0})()
+        return real([hw.bash() if sys.platform == "win32" else "bash", "-c", cmd[-1]], **kw)
+
+    monkeypatch.setattr(tr.subprocess, "run", run)
+    return log
+
+
+def test_an_old_tabs_missing_file_is_not_the_new_releases_error(live_ui):
+    """MoneyHiro 0.1.4 was marked failed for a tab still open on 0.1.3, which asked for 0.1.3's file."""
+    live_ui.append(OLD_TAB)
+    r = tr.Result("moneyhiro")
+    tr.verify(tr.Out(None), "deploy-x", tr.Facts("moneyhiro", "1" * 40), r, 1, OLD_RUN)
+    assert r.answers and r.errors == 0
+    assert "nodes/3.I8M5BqOx.js" in r.notes[0]  # said in the report, never dropped in silence
+
+
+@pytest.mark.parametrize("name", [
+    "nodes/4.lost.js",  # the release names it and lacks it: a broken build
+    "nodes/3.new.js",   # the release has it, and it still failed to load
+])
+def test_a_missing_file_of_the_new_release_still_fails_it(live_ui, name):
+    live_ui += [OLD_TAB, OLD_TAB.replace("nodes/3.I8M5BqOx.js", name)]
+    r = tr.Result("moneyhiro")
+    with pytest.raises(hw.Stop, match="1 error line"):
+        tr.verify(tr.Out(None), "deploy-x", tr.Facts("moneyhiro", "1" * 40), r, 1, OLD_RUN)
+    assert name in r.error_samples[0]
+
+
+def test_when_simone_cannot_say_every_page_line_counts(live_ui, monkeypatch, tmp_path):
+    monkeypatch.setattr(tr, "APPS_HOME", (tmp_path / "nowhere").as_posix())
+    live_ui.append(OLD_TAB)
+    with pytest.raises(hw.Stop, match="1 error line"):
+        tr.verify(tr.Out(None), "deploy-x", tr.Facts("moneyhiro", "1" * 40), tr.Result("moneyhiro"), 1, OLD_RUN)
+
+
+def test_an_app_in_a_container_is_asked_inside_it(monkeypatch):
+    asked = []
+    monkeypatch.setattr(tr.subprocess, "run", lambda cmd, **kw: asked.append(cmd[-1]) or type(
+        "R", (), {"stdout": "nodes/3.old.js\n", "returncode": 0})())
+    assert tr.others_files("homehiro", ["nodes/3.old.js", "nodes/3.new.js"]) == {"nodes/3.old.js"}
+    assert asked[0].startswith("docker exec homehiro sh -c 'ui=/app/static; ")
+    assert tr.others_files("homehiro", []) == frozenset() and len(asked) == 1
