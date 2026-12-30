@@ -298,6 +298,21 @@ def test_codex_keeps_its_schema_file_out_of_the_folder_it_reads(tmp_path: Path) 
     assert plain_args[plain_args.index("--output-schema") + 1] == "schema.json"  # unchanged without a folder
 
 
+@pytest.mark.parametrize(("pictures", "tools"), [([], "WebSearch"), (["picture.jpg"], "Read,WebSearch")])
+def test_an_ask_that_may_search_the_web_gets_the_tools_own_search(tmp_path: Path, pictures: list[str], tools: str) -> None:
+    args, _ = CLAUDE.question(tmp_path, "sonnet", None, "What is it?", pictures, None, None, True)
+    assert args[args.index("--tools") + 1] == args[args.index("--allowedTools") + 1] == tools
+    args, _ = CODEX.question(tmp_path, "gpt-6.1-sol", None, "What is it?", pictures, None, None, True)
+    assert 'web_search="live"' in args
+
+
+def test_an_ask_that_may_not_search_has_no_search(tmp_path: Path) -> None:
+    args, _ = CLAUDE.question(tmp_path, "sonnet", None, "What is it?", [], None)
+    assert args[args.index("--tools") + 1] == ""
+    args, _ = CODEX.question(tmp_path, "gpt-6.1-sol", None, "What is it?", [], None)
+    assert not any("web_search" in a for a in args)
+
+
 def _missing_tool(ws: Path, kind: Any, args: Any) -> list[str]:
     raise cli.NotInstalled("Codex isn't installed yet")
 

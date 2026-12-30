@@ -68,6 +68,12 @@ def test_a_copys_own_profile_and_sound_and_an_apps_line_go_along(fake_ai):
     assert fake_ai.timeouts == [pytest.approx(40 + profiles.SLACK, abs=1)]
 
 
+def test_an_ask_that_may_search_the_web_says_so(fake_ai):
+    run(profiles.ask(None, "sites", "What is it?", [], SCHEMA, web=True))
+    run(profiles.ask(None, "sites", "What is it?", [], SCHEMA))
+    assert [p.get("web") for _m, p in fake_ai.asked] == [True, None]
+
+
 def test_a_folder_to_read_goes_along(fake_ai):
     """Unified communication, phase 6: a use declared with folder=True asks a plan tool to read a folder (CodeHiro's
     review of a checkout)."""

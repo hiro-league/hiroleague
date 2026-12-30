@@ -23,6 +23,7 @@ _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 PICTURE = "picture.jpg"  # one picture; several are picture-1.jpg, picture-2.jpg…
 READ_TOOLS = "Read,Glob,Grep"  # what Claude Code may use in a folder it is asked to read
+WEB_TOOL = "WebSearch"  # its web search: what it finds, never a page it opens itself
 
 
 def plain(text: str) -> str:
@@ -138,9 +139,11 @@ class PlanKind(ABC):
         pictures: list[str],
         schema: dict[str, Any] | None,
         repo: Path | None = None,
+        web: bool = False,
     ) -> tuple[tuple[str, ...], str]:
         """An AI ask's arguments and the text for its input. ``pictures``: files written in ``folder``, in order.
-        ``repo``: a folder the tool runs in and may read (never write); the run's own files stay in ``folder``."""
+        ``repo``: a folder the tool runs in and may read (never write); the run's own files stay in ``folder``.
+        ``web``: the tool may search the web with its own search."""
 
     @abstractmethod
     def answered(self, code: int, out: str, err: str, model: str, schema: dict[str, Any] | None) -> Answered:
@@ -202,6 +205,7 @@ class ClaudeCode(PlanKind):
         pictures: list[str],
         schema: dict[str, Any] | None,
         repo: Path | None = None,
+        web: bool = False,
     ) -> tuple[tuple[str, ...], str]:
         args: list[str] = ["-p", "--model", model, "--output-format", "json"]
         if effort:
@@ -211,10 +215,12 @@ class ClaudeCode(PlanKind):
         if repo is not None:
             # A folder to read: look-only tools (no Bash, Edit or Write), and not the folder's own project settings
             # (hooks in a repo would run on the core's machine); the core's own settings folder is the only source.
-            args += ["--tools", READ_TOOLS, "--allowedTools", READ_TOOLS, "--setting-sources", "user"]
+            tools = f"{READ_TOOLS},{WEB_TOOL}" if web else READ_TOOLS
+            args += ["--tools", tools, "--allowedTools", tools, "--setting-sources", "user"]
         else:
-            # Only the Read tool, and only when there are pictures to read.
-            args += ["--tools", "Read" if pictures else "", "--allowedTools", "Read"]
+            # Only the Read tool, and only when there are pictures to read; the web search only when the ask lets it.
+            tools = ",".join([*(["Read"] if pictures else []), *([WEB_TOOL] if web else [])])
+            args += ["--tools", tools, "--allowedTools", tools or "Read"]
         args += ["--strict-mcp-config", "--no-session-persistence"]  # no MCP servers, no saved session
         return tuple(args), prompt + picture_note(pictures)
 
@@ -285,11 +291,15 @@ class Codex(PlanKind):
         pictures: list[str],
         schema: dict[str, Any] | None,
         repo: Path | None = None,
+        web: bool = False,
     ) -> tuple[tuple[str, ...], str]:
         # --json: the run's events on stdout, one JSON line each, the turn's token use among them (``answered``)
         args: list[str] = ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "--ephemeral", "-m", model]
         if effort:
             args += ["-c", f"model_reasoning_effort={effort}"]
+        if web:
+            # Unsaid, Codex searches OpenAI's stored copy of the web ("cached", its docs' Config basics)
+            args += ["-c", 'web_search="live"']
         if schema is not None:
             # OpenAI's structured output wants every object closed, nested ones too (strict.py). The file stays in the
             # ask's own folder, by its full path: with a repo the tool runs elsewhere and the repo is never written to.

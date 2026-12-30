@@ -42,6 +42,7 @@ def _use_names() -> dict[str, str]:
     """The kinds of use that ask an AI, as declared to the core (Extension.uses): id → name."""
     return {u.id: u.name for u in ext().uses}
 ASK_TIMEOUT = 300.0  # seconds the core may take when the asker gives no limit (a fallback, a plan tool starting a program)
+WEB_TIMEOUT = 600.0  # the same of an ask that may search the web: the core gives the tool as long
 SLACK = 15.0  # seconds more than the asker's own limit: the core's fallbacks and its own answer on top
 WHERE = "HiroLeague's admin (Catalog → Uses)"
 PLAN_PROVIDERS = ("claude_code", "codex")  # the core's plan tools (catalog hosting "plan")
@@ -150,7 +151,7 @@ def _refused(exc: ExtensionRequestError, use: str, timeout: float) -> AppError:
 
 async def ask(profile_id: str | None, use: str, prompt: str, pictures: list[bytes], schema: dict,
               detail: Detail = "medium", local_only: bool = False, timeout: float | None = None, line: str = "",
-              sound: bytes | None = None, folder: str | None = None, about: str = "") -> Asked:
+              sound: bytes | None = None, folder: str | None = None, about: str = "", web: bool = False) -> Asked:
     """One question, asked of the HiroLeague core (see the module's notes), about `pictures` (JPEGs, in order; none:
     words only). `profile_id`: one of the core's profiles; None: the core's profile for `use`. `local_only`: the
     picture may only go to a model on the home's own machines (a camera's privacy, vision/): the core passes over
@@ -161,6 +162,8 @@ async def ask(profile_id: str | None, use: str, prompt: str, pictures: list[byte
     word's check). `folder`: the folder a plan tool reads to answer, as the core's machine names it (CodeHiro's review
     of a checkout); the core asks only within the folders its admin allows the app (ai.folders). `about`: what the ask
     is for, in a few words (a commit, an exam's title): the core shows it while the ask runs, to whoever stops it.
+    `web`: a plan tool may search the web to answer (any other model answers from what it knows): what it searches for
+    leaves the house, so only for words that may.
 
     While the core restarts, an ask that waits (no `line`) is asked again by itself within its time; one with a `line`
     is `Busy` at once (asking.py)."""
@@ -168,15 +171,15 @@ async def ask(profile_id: str | None, use: str, prompt: str, pictures: list[byte
         raise Unavailable(f"Not asked: {core_ai._no_core()}")
     if recorder.active():
         return await _ask(profile_id, use, prompt, pictures, schema, detail, local_only, timeout, line, sound, folder,
-                          about)
+                          about, web)
     async with recorder.recording("Other", "Asked without a label"):  # kept in Logs → LLM requests all the same
         return await _ask(profile_id, use, prompt, pictures, schema, detail, local_only, timeout, line, sound, folder,
-                          about)
+                          about, web)
 
 
 async def _ask(profile_id: str | None, use: str, prompt: str, pictures: list[bytes], schema: dict, detail: Detail,
                local_only: bool, timeout: float | None, line: str, sound: bytes | None, folder: str | None,
-               about: str = "") -> Asked:
+               about: str = "", web: bool = False) -> Asked:
     labels = recorder.labels()
     params: dict[str, Any] = {
         "use": use, "prompt": prompt, "schema": schema, "detail": detail, "local_only": local_only, "wait": not line,
@@ -187,11 +190,12 @@ async def _ask(profile_id: str | None, use: str, prompt: str, pictures: list[byt
         **({"sound": {"b64": base64.b64encode(sound).decode(), "mime": "audio/wav"}} if sound else {}),
         **({"timeout": timeout} if timeout else {}),
         **({"folder": folder} if folder else {}),
+        **({"web": True} if web else {}),
         **({"about": about.strip()[:120]} if about.strip() else {}),
         # Phase 7b: the core's AI usage files the ask under this label (the camera, or the task).
         **({"label": label} if (label := recorder.usage_label()) else {}),
     }
-    wait = (timeout or ASK_TIMEOUT) + SLACK
+    wait = (timeout or (WEB_TIMEOUT if web else ASK_TIMEOUT)) + SLACK
     started, clock = calls.start(), time.monotonic()
     try:
         answer = await ask_core(link.client, METHOD_AI_ASK, params, timeout=wait, waits=not line)

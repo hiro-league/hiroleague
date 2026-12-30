@@ -56,6 +56,7 @@ log = Logger.get("AI.ASK")
 # Seconds one model may take when the ask doesn't say (HomeHiro's limits).
 DEFAULT_TIMEOUT_S = {"api": 60.0, "local": 180.0, "plan": 120.0}
 FOLDER_TIMEOUT_S = 900.0  # a tool reading a folder (a code review) takes minutes, not seconds
+WEB_TIMEOUT_S = 600.0  # and so does one that searches the web for several things
 MAX_TIMEOUT_S = 1800.0
 DETAILS = ("low", "medium", "high")
 # Profile id used by Try it for a profile that isn't saved yet (never counted).
@@ -83,6 +84,8 @@ class AskRequest:
     # A folder for a plan tool to read (Claude Code: Read, Glob, Grep; Codex: read-only), already checked against
     # what the extension may name (ai_ask/folders.py). "" = none: the tool gets its own empty folder.
     folder: str = ""
+    # A plan tool may search the web with its own search. Every other model answers from what it knows.
+    web: bool = False
     # ai.chat: a conversation instead of one prompt ([{role, content, tool_calls?, tool_call_id?}], checked by
     # params.py), and the tools the model may call ([{name, description, parameters}]). None = an ai.ask.
     messages: list[dict[str, Any]] | None = None
@@ -271,7 +274,9 @@ class AskRunner:
         # ai.chat's messages hold the whole prompt: the profile gives its model and tuning, not its instructions.
         has_instructions = bool(profile.instructions.strip()) and request.messages is None
         question = f"{request.prompt}\n\n{profile.instructions.strip()}" if has_instructions else request.prompt
-        default = FOLDER_TIMEOUT_S if request.folder and target.kind == "plan" else DEFAULT_TIMEOUT_S[target.kind]
+        default = DEFAULT_TIMEOUT_S[target.kind]
+        if target.kind == "plan" and (request.folder or request.web):
+            default = FOLDER_TIMEOUT_S if request.folder else WEB_TIMEOUT_S
         timeout = min(request.timeout or default, MAX_TIMEOUT_S)
         call = ProviderCall(
             profile=profile,
@@ -284,6 +289,7 @@ class AskRunner:
             schema=request.schema,
             detail=request.detail,
             folder=Path(request.folder) if request.folder else None,
+            web=request.web,
             timeout=timeout,
             wait=request.wait,
             workspace_path=self._workspace_path,

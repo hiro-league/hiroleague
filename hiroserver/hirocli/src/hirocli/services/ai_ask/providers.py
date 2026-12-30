@@ -62,6 +62,7 @@ class ProviderCall:
     schema: dict[str, Any] | None = None  # None = a plain text answer
     detail: str = "medium"
     folder: Path | None = None  # a checked folder for a plan tool to read; no other provider can
+    web: bool = False  # a plan tool may search the web; any other answers from what it knows
     timeout: float = 60.0
     wait: bool = True
     workspace_path: Path = Path(".")  # Part B: plan tools keep their login under the workspace
@@ -108,6 +109,7 @@ class PlanCall:
     line: str = ""
     at_once: int = 1
     folder: Path | None = None  # the tool starts here and may read it (never write): a checked, existing folder
+    web: bool = False  # the tool may use its own web search
 
 
 class PlanTool(Protocol):
@@ -158,6 +160,7 @@ async def answer_on_plan(call: ProviderCall) -> ProviderResult:
             line=call.line,
             at_once=call.profile.at_once,
             folder=call.folder,
+            web=call.web,
         )
     )
 

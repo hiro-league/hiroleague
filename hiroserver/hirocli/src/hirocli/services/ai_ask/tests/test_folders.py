@@ -75,6 +75,10 @@ def test_the_request_carries_the_folder_but_not_with_pictures_or_sound() -> None
     request = ask_request_from_params({"prompt": "Review", "folder": " /srv/x "}, use_key="reports:review", who="reports")
     assert request.folder == "/srv/x" and not request.pictures
     assert ask_request_from_params({"prompt": "Ask"}, use_key="reports:review", who="reports").folder == ""
+    asked = [ask_request_from_params({"prompt": "Ask", **web}, use_key="money:sorting", who="money") for web in ({}, {"web": True})]
+    assert [a.web for a in asked] == [False, True]
+    with pytest.raises(AskError):
+        ask_request_from_params({"prompt": "Ask", "web": "yes"}, use_key="money:sorting", who="money")
     for extra in ({"pictures": ["aGk="]}, {"sound": {"b64": "aGk="}}):
         with pytest.raises(AskError, match="can't carry"):
             ask_request_from_params({"prompt": "Review", "folder": "/srv/x", **extra}, use_key="reports:review", who="reports")

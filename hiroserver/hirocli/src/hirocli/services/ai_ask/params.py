@@ -70,6 +70,9 @@ def ask_request_from_params(params: dict[str, Any], *, use_key: str | None, who:
         raise AskError(AI_ERROR_INVALID, "folder must be a path as text.")
     if folder and (raw_pictures or sound is not None):
         raise AskError(AI_ERROR_INVALID, "An ask that names a folder can't carry pictures or sound.")
+    web = params.get("web", False)
+    if not isinstance(web, bool):
+        raise AskError(AI_ERROR_INVALID, "web must be true or false.")
     return AskRequest(
         prompt=prompt,
         use=use_key,
@@ -87,6 +90,7 @@ def ask_request_from_params(params: dict[str, Any], *, use_key: str | None, who:
         person_id=(person or "").strip(),
         label=(label or "").strip(),
         folder=(folder or "").strip(),  # not yet checked: ai_for_extensions resolves it against what is allowed
+        web=web,
     )
 
 

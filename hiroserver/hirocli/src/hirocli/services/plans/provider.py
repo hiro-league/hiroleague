@@ -121,7 +121,7 @@ class PlanToolProvider:
                 (folder / name).write_bytes(jpeg)
             if call.folder is not None and (names or not call.folder.is_dir()):
                 raise cli.PlanToolError("An ask that reads a folder needs an existing folder and carries no pictures")
-            args, stdin = self.kind.question(folder, call.model, effort, call.prompt, names, call.schema, call.folder)
+            args, stdin = self.kind.question(folder, call.model, effort, call.prompt, names, call.schema, call.folder, call.web)
             # With a folder the tool starts in it; its own files (pictures, a schema) stay in the ask's folder.
             r = cli.run(call.workspace_path, self.kind, args, "an AI ask", call.timeout, cwd=call.folder or folder, stdin=stdin)
             return self.kind.answered(r.code, r.out, r.err, call.model, call.schema)
